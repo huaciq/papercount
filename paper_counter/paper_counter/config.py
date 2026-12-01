@@ -35,6 +35,13 @@ class CounterConfig:
     tracks_postprocessing_enabled: bool = False
     tracks_post_min_gap_ratio: float = 0.20
     narrow_width: int = 225
+    # algorithm=films: nail-tip carrier films seen from the side (film_counter.py).
+    film_orientation: str = 'auto'            # auto | vertical | horizontal (film line direction)
+    film_min_pitch: float = 25.0              # film spacing search range, pixels
+    film_max_pitch: float = 150.0
+    film_paths: int = 7                       # curved cuts through the clean film region
+    film_trust: float = 0.6                   # weight share of agreeing cuts needed to trust their count
+    film_irregular_ok: float = 0.75           # spacing irregularity above this -> review_required
     region_structure: str = 'auto'
     region_signal_mode: str = 'three_strip'
     roi: Optional[dict[str, int]] = None
@@ -328,8 +335,19 @@ class CounterConfig:
                 raise ValueError(f"{name} must be a nonnegative integer")
             if kind is float and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
                 raise ValueError(f"{name} must be finite and nonnegative")
-        if self.algorithm not in {"tracks", "regions"}:
-            raise ValueError("algorithm must be tracks or regions; legacy and narrow were removed")
+        if self.algorithm not in {"tracks", "regions", "films"}:
+            raise ValueError("algorithm must be tracks or regions (or films for nail carrier films); legacy and narrow were removed")
+        if self.algorithm == 'films':
+            if self.film_orientation not in {'auto', 'vertical', 'horizontal'}:
+                raise ValueError('film_orientation must be auto, vertical or horizontal')
+            if not 4 <= self.film_min_pitch < self.film_max_pitch:
+                raise ValueError('film pitch range must satisfy 4 <= film_min_pitch < film_max_pitch')
+            if self.film_paths < 1:
+                raise ValueError('film_paths must be at least 1')
+            if not 0 <= self.film_trust <= 1:
+                raise ValueError('film_trust must be in [0,1]')
+            if self.auto_geometry_enabled or self.roi is not None:
+                raise ValueError('films handles orientation itself; use auto_geometry_enabled: false and roi: null')
         if self.auto_geometry_enabled and (self.algorithm not in {'tracks','regions'} or self.roi is not None):
             raise ValueError('auto_geometry_enabled requires tracks/regions and automatic ROI (roi: null)')
         if self.tracks_preprocessing_enabled and self.algorithm != 'tracks':

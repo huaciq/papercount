@@ -17,8 +17,11 @@ class PaperCounter:
     def process(self, image: np.ndarray) -> PaperCountResult:
         """Process an image and preserve its detection-to-input geometry."""
         cfg = self.config
-        if cfg.algorithm not in {"tracks", "regions"}:
-            raise ValueError("Only tracks and regions are supported")
+        if cfg.algorithm not in {"tracks", "regions", "films"}:
+            raise ValueError("Only tracks and regions (plus films) are supported")
+        if cfg.algorithm == "films":
+            from .film_counter import process_films
+            return process_films(image, cfg)
         if cfg.auto_geometry_enabled or cfg.algorithm == "regions":
             from .paper_geometry import prepare_geometry
             if cfg.auto_geometry_enabled:

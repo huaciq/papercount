@@ -60,9 +60,10 @@ class PaperDetector:
         if config is None:
             filenames = {"tracks": "default.yaml", "regions": "regions.yaml",
                          "paper_layers_v4": "paper_layers_v4.yaml", "e3_3": "default.yaml",
-                         "tracks_preprocessed": "tracks_preprocessed.yaml"}
+                         "tracks_preprocessed": "tracks_preprocessed.yaml",
+                         "nail_films": "nail_films.yaml"}
             if preset not in filenames:
-                raise ValueError(f"Unknown preset: {preset!r}; choose tracks, tracks_preprocessed, regions, paper_layers_v4 or e3_3")
+                raise ValueError(f"Unknown preset: {preset!r}; choose tracks, tracks_preprocessed, regions, nail_films, paper_layers_v4 or e3_3")
             self.config = CounterConfig.from_yaml(Path(__file__).parent / "presets" / filenames[preset])
             self.preset = preset
         elif isinstance(config, CounterConfig):
@@ -129,6 +130,9 @@ class PaperDetector:
         if raw.debug_info.get('algorithm')=='narrow_regions':
             from .region_output import box_coordinates
             result.boxes=box_coordinates(raw)
+        if raw.debug_info.get('algorithm')=='nail_films':
+            # One record per film: position where the primary sampling path crosses it.
+            result.boxes=[dict(f) for f in raw.debug_info.get('films',[])]
         if output_dir is not None:
             from .compact_output import save_compact
             save_compact(raw, output_dir, self.config)

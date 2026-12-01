@@ -21,6 +21,10 @@ def save_compact(result, output: str | Path, config) -> None:
     if result.debug_info.get('algorithm')=='narrow_regions':
         from .region_output import save_regions
         return save_regions(result,output,config,full=False)
+    if result.debug_info.get('algorithm')=='nail_films':
+        from .film_output import save_films
+        save_films(result,output,config,full=False)
+        return None
     directory = Path(output)
     directory.mkdir(parents=True, exist_ok=True)
     metadata = save_overlay(result, directory, config)

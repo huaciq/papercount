@@ -1,0 +1,6 @@
+# Build outputs of scripts/build_api_release.py
+dist/
+build/
+*.egg-info/
+__pycache__/
+*.py[cod]

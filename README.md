@@ -2,6 +2,14 @@
 
 对外调用与安装：见 [Python API 使用说明](paper_counter/API_README.md)。新接口 `from paper_counter import detect_papers, PaperDetector` 默认使用最新显式 v4 配置，支持路径/内存图像与可选结果导出；`preset="e3_3"` 可复现原命令行默认配置。
 
+## 美甲薄膜计数 `films`（v2，2026-11-25，mj 分支）
+
+`configs/nail_films.yaml`。只用一条事实：没有甲片和反光处，薄膜是暗底上的细亮线。自动找弯曲的干净暗带，多条采样带取线，用"与邻居共存 + 线宽 + 本图间距规律"选出薄膜序列；不补层、不猜极性。方向自动判断。`tracks`/`regions` 未改动。
+
+174 张（261119 + 1124）：正确 159（v1 为 138）；参数冻结后留出集盲测 100/116。扰动后计数不变 98.5%（v1 89.8%）。
+
+- [原理、评测与限制](paper_counter/docs/NAIL_FILMS.md)
+
 ## `tracks` 水平纸堆预处理变体
 
 当前稳定 `tracks` 默认仍保持 E3.3，历史结果可复现。新增 `tracks_preprocessed`（[配置](paper_counter/configs/tracks_preprocessed.yaml)）用于纸边接近水平、层间暗缝较清楚的图像：沿 x 方向抑制纹理、低增益增强长水平暗缝，并在终端清理共享实测观测的近重复轨迹。RAW 掩膜、纸身证据和身份终判继续读取原始灰度；因此增强图只负责提出候选，不会凭空增加纸张。需要自动小角度旋正时，可在该配置中打开 `auto_geometry_enabled`，并使用输出里的几何仿射回映原图坐标。

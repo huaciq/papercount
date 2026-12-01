@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nail-film-counter"
+version = "0.1.1"
+description = "Count carrier films of stacked nail tips in side-view images"
+readme = "API_README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.23", "opencv-python>=4.5,<5", "scipy>=1.9"]
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6.0"]
+
+[tool.setuptools]
+packages = ["nail_film_counter"]

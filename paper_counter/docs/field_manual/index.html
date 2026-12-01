@@ -1,0 +1,245 @@
+<title>美甲薄膜计数现场手册</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: one reading column, wide tables and figures scroll in place; a sticky contents bar. */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --fg: #1d2330; --muted: #5d6676; --line: #dde2ea;
+  --accent: #2f6fb3; --accent-soft: #e6eef8; --ok: #2e7d4f; --ok-soft: #e4f3ea;
+  --warn: #9a6400; --warn-soft: #fbf0d9; --bad: #b3362f; --bad-soft: #f9e3e1;
+  --code-bg: #eef1f5;
+  --font: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12151b; --panel: #1a1f27; --fg: #e3e7ee; --muted: #9aa4b4; --line: #2c3340;
+  --accent: #7fb0e6; --accent-soft: #1f2d40; --ok: #6cc896; --ok-soft: #17301f;
+  --warn: #e6b45a; --warn-soft: #33290f; --bad: #f08a82; --bad-soft: #3a1c1a; --code-bg: #222935; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1f27; --fg: #e3e7ee; --muted: #9aa4b4; --line: #2c3340;
+  --accent: #7fb0e6; --accent-soft: #1f2d40; --ok: #6cc896; --ok-soft: #17301f;
+  --warn: #e6b45a; --warn-soft: #33290f; --bad: #f08a82; --bad-soft: #3a1c1a; --code-bg: #222935; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15.5px; line-height: 1.75; }
+.wrap { max-width: 880px; margin: 0 auto; padding-block: 28px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header.top h1 { font-size: 1.85rem; line-height: 1.3; margin: 0 0 .4rem; text-wrap: balance; }
+header.top p { color: var(--muted); margin: 0; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.chip { font-size: .8rem; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+nav.toc { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line);
+  margin: 22px 0 8px; padding: 8px 0; display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: .88rem; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+nav.toc a { color: var(--muted); text-decoration: none; }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent); outline: none; text-decoration: underline; }
+h2 { font-size: 1.35rem; margin: 2.6rem 0 .8rem; padding-top: .4rem; border-top: 2px solid var(--line); text-wrap: balance; scroll-margin-top: 64px; }
+h3 { font-size: 1.08rem; margin: 1.6rem 0 .5rem; }
+p, li { max-width: 70ch; }
+code { font-family: var(--mono); font-size: .88em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+pre { font-family: var(--mono); font-size: .85rem; background: var(--code-bg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; line-height: 1.55; }
+.lead { font-size: 1.08rem; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+.lead strong { color: var(--accent); }
+.steps { counter-reset: s; list-style: none; padding: 0; display: grid; gap: 12px; }
+.steps > li { counter-increment: s; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px 12px 52px; position: relative; max-width: none; }
+.steps > li::before { content: counter(s); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent); color: var(--panel); font-weight: 700; display: grid; place-items: center; font-size: .85rem; }
+.steps b { display: block; }
+.steps .why { color: var(--muted); font-size: .92rem; }
+.tbl { overflow-x: auto; margin: 10px 0 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; min-width: 620px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; color: var(--muted); font-size: .82rem; letter-spacing: .02em; background: var(--bg); }
+tr:last-child td { border-bottom: none; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pill { display: inline-block; font-size: .78rem; padding: 0 8px; border-radius: 999px; white-space: nowrap; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.bad { background: var(--bad-soft); color: var(--bad); }
+.note { border-left: 4px solid var(--warn); background: var(--warn-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 14px 0; }
+.note.ok { border-color: var(--ok); background: var(--ok-soft); }
+.note.bad { border-color: var(--bad); background: var(--bad-soft); }
+figure { margin: 16px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+figure img { display: block; width: 100%; height: auto; border-radius: 6px; }
+figcaption { color: var(--muted); font-size: .86rem; margin-top: 8px; }
+.diagram { overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .88rem; margin: 6px 0 0; }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; min-width: 0; }
+.card h4 { margin: 0 0 4px; font-size: 1rem; }
+.card ul { margin: 4px 0 0; padding-left: 1.2em; }
+pre.mermaid { background: var(--panel); border: 1px solid var(--line); text-align: center; }
+footer { margin-top: 3rem; color: var(--muted); font-size: .85rem; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<div class="wrap">
+<header class="top">
+  <h1>美甲薄膜计数现场手册</h1>
+  <p>算法原理、可调参数、现场误差排查与成像调整。适用于 <code>nail_film_counter</code> 0.1.1（算法 films-v2）。</p>
+  <div class="meta"><span class="chip">给现场工程师与调试人员</span><span class="chip">2026-11-27</span><span class="chip">数值来自 174 张开发图实测</span></div>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <a href="#idea">一句话原理</a><a href="#steps">七个步骤</a><a href="#read">怎么读结果</a><a href="#params">可调参数</a>
+  <a href="#debug">误差排查</a><a href="#imaging">成像调整</a><a href="#fix">能不能现场解决</a><a href="#accept">现场测试做法</a>
+</nav>
+
+<h2 id="idea">一句话原理</h2>
+<div class="lead">在没有甲片、没有反光遮挡的地方，<strong>每一层薄膜都是黑色缝隙里的一条细亮线</strong>。算法只做一件事：在图里找到这种"暗底细亮线"最干净的区域，沿着它数线，再用上下多个位置互相核对，排除灰尘、反光和薄膜起皮。</div>
+
+<p>它不认识"甲片"，也不靠甲片的颜色或花纹。所以长豹纹、短豹纹、粉色、绿色都用同一套规则，不需要按品类单独调参。前提是画面里能看到那条暗缝：机器现在把粉甲调成接近过曝时，暗缝最清楚，结果也最准，就是这个原因。</p>
+
+<div class="diagram" role="img" aria-label="侧视示意：薄膜是竖直细亮线，甲片区发白，中间暗带最干净，采样带沿暗带走">
+<svg viewBox="0 0 760 300" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="760" height="300" rx="10" fill="var(--panel)" stroke="var(--line)"/>
+  <rect x="40" y="20" width="680" height="95" fill="var(--muted)" opacity=".28"/>
+  <rect x="40" y="185" width="680" height="95" fill="var(--muted)" opacity=".28"/>
+  <path d="M40 115 Q 380 150 720 115 L720 185 Q 380 220 40 185 Z" fill="var(--fg)" opacity=".92"/>
+  <g stroke="var(--bg)" stroke-width="4">
+    <line x1="70" y1="20" x2="66" y2="280"/><line x1="126" y1="20" x2="122" y2="280"/><line x1="182" y1="20" x2="178" y2="280"/>
+    <line x1="238" y1="20" x2="234" y2="280"/><line x1="294" y1="20" x2="290" y2="280"/><line x1="350" y1="20" x2="346" y2="280"/>
+    <line x1="406" y1="20" x2="402" y2="280"/><line x1="462" y1="20" x2="458" y2="280"/><line x1="518" y1="20" x2="514" y2="280"/>
+    <line x1="574" y1="20" x2="570" y2="280"/><line x1="630" y1="20" x2="626" y2="280"/><line x1="686" y1="20" x2="682" y2="280"/>
+  </g>
+  <path d="M40 150 Q 380 185 720 150" fill="none" stroke="var(--accent)" stroke-width="4"/>
+  <text x="48" y="40" fill="var(--fg)" font-size="14">甲片区：发白或有花纹，薄膜看不清</text>
+  <text x="48" y="272" fill="var(--fg)" font-size="14">甲片区</text>
+  <text x="470" y="140" fill="var(--bg)" font-size="14">暗带：黑缝 + 细亮线（薄膜）</text>
+  <text x="520" y="178" fill="var(--accent)" font-size="13" font-weight="600">采样带沿暗带走</text>
+</svg>
+</div>
+<div class="legend"><span style="--c:var(--muted)">甲片区</span><span style="--c:var(--fg)">暗带</span><span style="--c:var(--accent)">算法自动选出的采样带</span></div>
+
+<h2 id="steps">七个步骤</h2>
+<p>一张图大约 0.3–0.55 秒（开发机）。每步都只用相对量，比如"比相邻薄膜宽多少""占薄膜间距的几分之几"，所以换品类、亮度变化都不需要重新标定。</p>
+<ol class="steps">
+  <li><b>判断方向，量出薄膜间距</b>薄膜是长直线，图像在垂直于薄膜的方向上变化最剧烈，据此判断薄膜是竖线还是横线。再用自相关找出相邻薄膜的平均间距（现在的机器约 55–65 像素）。<span class="why">后面所有尺寸都按这个间距换算。间距量错，后面全错：这就是"间距范围"参数的意义。</span></li>
+  <li><b>找出所有细亮线</b>把图横向切成一条条窄带，每条窄带分上下两半，各取中值。一条线必须在上下两半都出现，并且比 0.6 个间距更窄，才算一条"线"。<span class="why">灰尘、短纤维只在一处出现，过不了第一关；甲片、成片反光太宽，过不了第二关。</span></li>
+  <li><b>给每个位置打"干净分"</b>看每个位置周围有多少比例是黑的。暗带里大部分是黑缝，分高；甲片区大部分发白，分低。<span class="why">这一步就是"自动裁出薄膜区域"。它不看哪里更亮、更有规律，所以不会被甲片边缘吸走。</span></li>
+  <li><b>画出几条采样带</b>用动态规划找出 7 条贯穿整叠、尽量走在高分区域、走向平滑的弯曲路线（结果图里的蓝线）。<span class="why">暗带常常是弯的、斜的，所以采样带也是弯的，不是一个固定矩形。</span></li>
+  <li><b>把线连成轨迹</b>把每条窄带里找到的线上下连起来。真薄膜会连成很长一条，灰尘和起皮只有一小段。每条采样带收集它穿过的轨迹，作为候选薄膜。</li>
+  <li><b>逐条判断"是不是一层薄膜"</b>两个证据：相邻薄膜在哪些高度看得到，这条线在同样高度是否也看得到；线宽是否和其他薄膜差不多。再加一条"间距规律"：本图的薄膜间距大致均匀，均值和波动都从这张图自己学。三者合在一起，选出最合理的一整列。<span class="why">起皮线会把一个正常间距劈成两半，与邻居也不同时存在，会被去掉；真正贴在一起的两层，从头到尾都是两条，会被保留。没有线的地方永远不会凭空补一层。</span></li>
+  <li><b>多条采样带投票，给出状态</b>各条采样带数出的层数一致，就直接采信；不一致时，按单层把各采样带的证据合并后再判断。如果采样带有分歧、间距明显不规则，或者找不到贯穿整叠的干净暗带，状态就是"需复核"。</li>
+</ol>
+
+<h2 id="read">怎么读结果</h2>
+<h3>状态与提示</h3>
+<div class="tbl"><table>
+<thead><tr><th>状态</th><th>含义</th><th>建议动作</th></tr></thead>
+<tbody>
+<tr><td><span class="pill ok">ok</span></td><td>各采样带一致、间距规则、有完整的干净暗带</td><td>可以直接采用。注意：开发数据里约 2% 的图数错了仍是 ok，见下方说明</td></tr>
+<tr><td><span class="pill warn">review_required</span></td><td>计数照常给出，但出现了下表中至少一条提示</td><td>人工看一眼检测图，或补拍一张</td></tr>
+<tr><td><span class="pill bad">no_periodic_signal</span></td><td>找不到重复排列的细线，计数为 0</td><td>多半是成像问题：曝光、对焦、画面里没有纸堆</td></tr>
+<tr><td><span class="pill bad">no_films</span></td><td>找到了间距，但连不成一叠薄膜，计数为 0</td><td>同上；也可能是间距范围设置错误</td></tr>
+</tbody></table></div>
+
+<div class="tbl"><table>
+<thead><tr><th>提示原文</th><th>通俗意思</th><th>常见原因</th></tr></thead>
+<tbody>
+<tr><td><code>Cuts disagree (agreement 0.xx): …</code></td><td>几条采样带数出的层数不一样</td><td>局部反光、某处薄膜被挡、起皮</td></tr>
+<tr><td><code>Pooled evidence gives N, cuts give M.</code></td><td>按单层合并证据后，得到的数和投票结果不同</td><td>同上。这条提示经常出现在计数其实正确的图上，属于偏保守</td></tr>
+<tr><td><code>Film spacing is irregular (x.xx) …</code></td><td>薄膜间距明显不均匀</td><td>拍到薄膜散尾、起皮多、纸堆歪斜</td></tr>
+<tr><td><code>No clean dark film band across the whole stack …</code></td><td>没有一条暗带能贯穿整叠</td><td>暗带太窄，或甲片区整体发灰、发白，没有黑缝</td></tr>
+</tbody></table></div>
+
+<div class="note"><b>置信度（confidence）不是概率。</b>它只综合了采样带一致程度、暗带干净程度和间距规则程度。可以拿来排序、挑出最可疑的图，但不能当作"有 95% 把握"来解释。</div>
+
+<h3>检测图（result_overlay.png）</h3>
+<figure><img src="good.jpg" alt="正常结果：粗蓝线沿暗带走，黄色短线落在每层薄膜上，下方拉直的采样带编号 1 到 50">
+<figcaption>正常结果（1124 粉甲 #48，50 层，ok）。粗蓝线是采用的采样带，正好沿暗带走；细蓝线是其他投票的采样带。绿线是被认定为薄膜的轨迹，红线是被排除的线，黄色短线是计入的薄膜。最下面是把采样带拉直后的原图，按顺序编号；编号显示为橙色表示这一层的证据偏弱，复核时优先看。</figcaption></figure>
+<figure><img src="tail.jpg" alt="需复核结果：拍到薄膜散尾，同一层散成多条线，计数偏多">
+<figcaption>需复核的例子（1124 粉甲 #40，真值 50，检测 56）。画面拍到了薄膜散开的尾部，同一层散成好几条线；各采样带数出的层数不一致，间距也不规则，所以状态是 review_required。这类图应该在取图阶段就避免。</figcaption></figure>
+
+<h2 id="params">可调参数</h2>
+<p>一共 7 个，前 6 个影响检测，最后 1 个只影响输出图。下表的"实测影响"是在 1124 这批 83 张图上，每次只改一个参数测得的（默认值：79/83 正确，11 张需复核，0.42 秒/张）。</p>
+<div class="tbl"><table>
+<thead><tr><th>参数</th><th>默认</th><th>作用</th><th>什么时候改</th><th>实测影响</th></tr></thead>
+<tbody>
+<tr><td><code>orientation</code></td><td>auto</td><td>薄膜方向：auto / vertical（竖线）/ horizontal（横线）</td><td>几乎不用改；只有确认自动判断错了才强制指定</td><td class="num">强制成错误方向：1/83</td></tr>
+<tr><td><code>min_pitch</code><br><code>max_pitch</code></td><td>25 / 150</td><td>相邻薄膜间距的搜索范围（像素）</td><td>换相机、改镜头或改工作距离，导致间距明显超出 25–150 像素时</td><td class="num">40–100：78/83<br>15–300：77/83<br>70–150（不含真实间距）：66/83</td></tr>
+<tr><td><code>paths</code></td><td>7</td><td>采样带条数</td><td>不建议改</td><td class="num">3 条：76/83，0.33 s<br>5 条：78/83，0.36 s<br>11 条：77/83，0.51 s</td></tr>
+<tr><td><code>trust</code></td><td>0.6</td><td>采样带一致到什么程度可以直接采信投票结果</td><td>不建议改</td><td class="num">0.4：78/83<br>0.8：77/83</td></tr>
+<tr><td><code>irregular_ok</code></td><td>0.75</td><td>间距不规则度超过多少就标"需复核"。<b>只影响状态，不影响计数</b></td><td>想少一些或多一些人工复核时</td><td class="num">0.6：需复核 24 张，错且 ok 1 张<br>1.0：需复核 6 张，错且 ok 2 张<br>计数都是 79/83</td></tr>
+<tr><td><code>display_max_width</code></td><td>1600</td><td>输出检测图的宽度</td><td>只影响留档图片大小</td><td class="num">不影响结果</td></tr>
+</tbody></table></div>
+
+<div class="cols">
+  <div class="card"><h4>可以开放给客户的</h4><ul><li><code>irregular_ok</code>：作为"复核严格度"开关，调高少复核、调低多复核，计数不变</li><li><code>orientation</code>：作为"薄膜方向"选项，默认自动</li></ul></div>
+  <div class="card"><h4>只给工程师调的</h4><ul><li><code>min_pitch / max_pitch</code>：换硬件时按实际间距设，建议设成实际间距的约 0.5–2 倍</li></ul></div>
+  <div class="card"><h4>保持默认的</h4><ul><li><code>paths</code>、<code>trust</code>：改了都没有变好，只会让结果偏离已验证的状态</li><li>代码里的内部常数（线宽阈值、证据权重等）：都是间距的比例，与品类无关，不开放</li></ul></div>
+</div>
+
+<div class="note ok"><b>结论：</b>现场遇到误差，基本不靠调参数解决。参数的作用是适配硬件（间距范围）和调整复核尺度（irregular_ok）。真正决定精度的是成像。</div>
+
+<h2 id="debug">误差排查</h2>
+<p>出现计数不对时，按下面的顺序走，大多数情况看检测图一分钟就能定位。</p>
+
+<pre class="mermaid">
+flowchart TD
+  A[计数与人工不一致] --> B{状态?}
+  B -->|no_periodic_signal / no_films| C[成像问题: 曝光 对焦 画面]
+  B -->|review_required 或 ok| D{粗蓝线是否走在暗带里?}
+  D -->|否, 压在甲片或反光上| E[暗带太窄或不连续: 调成像]
+  D -->|是| F{黄色标记逐层核对}
+  F -->|漏了一层| G{那层在采样带处可见吗?}
+  G -->|看不见, 被挡或过暗| H[成像: 亮度 对比 遮挡]
+  G -->|清楚可见| I[算法漏检: 存图反馈]
+  F -->|多了一层| J{多出来的是什么?}
+  J -->|薄膜散尾 起皮分叉| K[取图避开散尾, 样品问题]
+  J -->|反光 灰尘 背板杂点| L[成像: 遮光 清洁 背景]
+  J -->|两层贴在一起被拆开或合并| M[已知难点: 存图反馈]
+  F -->|每层都对, 但人工数不同| N[复核人工计数 或 画面没拍全]
+</pre>
+
+<h3>逐项说明</h3>
+<div class="tbl"><table>
+<thead><tr><th>看到的现象</th><th>判断</th><th>处理</th></tr></thead>
+<tbody>
+<tr><td>粗蓝线压在甲片区或反光上</td><td>图里没有贯穿整叠的干净暗带，算法只能退而求其次</td><td>调成像，让暗带更宽、更黑；通常会伴随 <code>No clean dark film band</code> 提示</td></tr>
+<tr><td>漏的那层在采样带处几乎看不见</td><td>信息本身就不在图里</td><td>提高亮度或对比，检查是否有遮挡、阴影</td></tr>
+<tr><td>漏的那层在图上清清楚楚</td><td>算法问题</td><td>保存原图与检测图，记下真值，反馈给开发</td></tr>
+<tr><td>多出的线是一层薄膜分出来的叉、或散尾</td><td>样品或取图位置问题；人眼也会犹豫</td><td>取图避开薄膜末端；样品起皮严重时人工复核</td></tr>
+<tr><td>多出的线是反光、灰尘、纤维、背板颗粒</td><td>成像或环境问题</td><td>遮光、擦净镜头和样品台、让背景保持纯黑</td></tr>
+<tr><td>两层中段贴死，被数成一层（或反过来）</td><td>已知难点：和一层起皮在局部看起来一样</td><td>反馈原图；如果频繁出现，考虑在取图时让纸堆稍微松开</td></tr>
+<tr><td>检测图里每一层都标对了，数量却和人工不同</td><td>人工计数有误，或画面没拍全整叠</td><td>重新人工计数；检查纸堆两端是否在画面内</td></tr>
+<tr><td>同一叠样品，多次拍摄结果跳动</td><td>成像不稳定：放置位置、反光随位置变化</td><td>固定放置位置；对比跳动的那几张检测图，看分歧出在哪一层</td></tr>
+</tbody></table></div>
+
+<h3>需要保存的东西</h3>
+<p>反馈问题时，请一并提供：原图（未压缩的 bmp）、人工计数、<code>output_dir</code> 导出的三份文件（检测图、<code>film_detections.json</code>、<code>debug_info.json</code>），以及拍摄时的曝光和增益设置。<code>debug_info.json</code> 里记录了每条采样带的计数和质量，开发可以据此直接定位。</p>
+
+<h2 id="imaging">成像调整</h2>
+<p>这是现场最有效的手段。目标只有一个：<b>让薄膜之间的暗缝又黑又宽，薄膜本身是清楚的细亮线</b>。甲片区发白甚至完全过曝都没有关系，算法不看那里。</p>
+<div class="cols">
+  <div class="card"><h4>曝光与增益</h4><ul><li>往"暗缝够黑、薄膜够亮"的方向调。你现在的过曝式设置就是对的方向</li><li>不要为了让甲片看清楚而降曝光，那样暗缝里的薄膜会变暗、变模糊</li><li>增益会带来噪声；实测给 24 张图加入标准差 6 灰度级的噪声，22 张计数不变、2 张变化，所以增益够用即可，不要拉太高</li></ul></div>
+  <div class="card"><h4>暗带要够宽、够连续</h4><ul><li>暗带高度建议不少于 4 个薄膜间距（约 250 像素）。实测只有约 2 个间距（100 像素）时会出错</li><li>暗带要横跨整叠，不要被某个甲片或反光截断</li></ul></div>
+  <div class="card"><h4>取图位置与构图</h4><ul><li>纸堆左右两端都要完整在画面内，两边留一些余量</li><li>避开薄膜的散尾、末端</li><li>纸堆尽量正放：薄膜大致竖直或水平即可。现有数据里薄膜倾斜在约 6° 以内，都没有问题；整体倾斜超过约 10° 没有验证过</li></ul></div>
+  <div class="card"><h4>对焦、光照与背景</h4><ul><li>薄膜边缘要锐利。算法会把明显比其他线宽的线当成反光，失焦会让所有线一起变宽，降低区分能力</li><li>避免横穿画面的强反光条纹</li><li>背板保持纯黑、干净，避免颗粒和杂点</li></ul></div>
+</div>
+<div class="note"><b>硬件改动后要重新确认间距：</b>换镜头、改工作距离、改相机分辨率后，看一下结果里的 <code>period</code>（薄膜间距，像素）。只要它仍在 25–150 之间，就不用改参数；超出时按实际值重设 <code>min_pitch / max_pitch</code>。</div>
+
+<h2 id="fix">能不能现场解决</h2>
+<div class="tbl"><table>
+<thead><tr><th>问题</th><th>调成像</th><th>调参数</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>暗带窄、不连续、发灰</td><td><span class="pill ok">能</span></td><td><span class="pill bad">不能</span></td><td>最常见、最有效的就是这一条</td></tr>
+<tr><td>某层太暗、被挡</td><td><span class="pill ok">能</span></td><td><span class="pill bad">不能</span></td><td>图里没有的信息，算法补不出来</td></tr>
+<tr><td>反光、灰尘、背板杂点</td><td><span class="pill ok">能</span></td><td><span class="pill bad">不能</span></td><td>遮光、清洁、换背景</td></tr>
+<tr><td>拍到薄膜散尾</td><td><span class="pill ok">能</span>（换取图位置）</td><td><span class="pill bad">不能</span></td><td>会标需复核，但计数不可信</td></tr>
+<tr><td>换硬件后间距超出 25–150 像素</td><td>—</td><td><span class="pill ok">能</span></td><td>重设 <code>min_pitch / max_pitch</code></td></tr>
+<tr><td>方向判断错</td><td>纸堆摆正</td><td><span class="pill ok">能</span></td><td>指定 <code>orientation</code></td></tr>
+<tr><td>需复核太多或太少</td><td>—</td><td><span class="pill ok">能</span></td><td>调 <code>irregular_ok</code>，计数不变</td></tr>
+<tr><td>两层中段贴死、起皮分叉</td><td><span class="pill warn">部分</span></td><td><span class="pill bad">不能</span></td><td>已知难点，需要反馈原图</td></tr>
+<tr><td>图上清楚可见却漏数或多数</td><td><span class="pill bad">不能</span></td><td><span class="pill bad">不能</span></td><td>算法问题，存图反馈</td></tr>
+</tbody></table></div>
+
+<h2 id="accept">现场测试做法</h2>
+<ol class="steps">
+  <li><b>固定成像设置</b>先把曝光、增益、放置位置调到暗带最清楚，然后固定下来，记录参数值。</li>
+  <li><b>每个品类至少拍 20 张并人工计数</b>同一叠可以换位置、多拍几次。人工计数最好由两个人各数一遍。</li>
+  <li><b>批量跑并导出检测图</b>用 <code>output_dir</code> 为每张图单独存一个目录，便于事后对照。</li>
+  <li><b>统计三个数</b>计数正确率；"错了但状态是 ok"的张数（这是最需要关注的漏报）；需复核的比例。</li>
+  <li><b>逐张看错图</b>按上面的排查流程归类：成像、样品、算法。成像类改成像后重测；算法类存图反馈。</li>
+</ol>
+<div class="note bad"><b>精度的实际含义：</b>在开发用的 174 张图中，去掉 40 张不再使用成像条件的粉甲后共 134 张，计数正确 127 张（94.8%），平均每张数错 0.12 层。其中 11 层误差来自两张拍到薄膜散尾的图，另有 3 张数错的图状态仍为 ok。这些图都参与过开发，现场新样品的精度要以现场测试为准。</div>
+
+<footer>依据：<code>paper_counter/film_counter.py</code>、<code>nail_film_counter</code> 0.1.1 的 API_README，以及 1124 数据集的参数实测。参数实测：每次只改一个参数，在 83 张图上统计。</footer>
+</div>
