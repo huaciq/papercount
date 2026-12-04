@@ -53,11 +53,14 @@ def get_registry():
     from .pipelines.corrugated_body.parameters import CorrugatedParameters
     from .pipelines.tracks_existing.pipeline import ExistingTracksPipeline
     from .pipelines.tracks_existing.parameters import TracksParameters
+    from .pipelines.corrugated_projection.pipeline import CorrugatedProjectionPipeline
+    from .pipelines.corrugated_projection.parameters import ProjectionParameters
     registry=PipelineRegistry()
     for spec in (
         PipelineSpec('regions_generic_v1',GenericRegionsPipeline,RegionsParameters,('generic_layers',),('optical_unit',),'regions'),
         PipelineSpec('corrugated_body_v1',CorrugatedBodyPipeline,CorrugatedParameters,('corrugated',),('board',),'regions'),
         PipelineSpec('tracks_existing_v1',ExistingTracksPipeline,TracksParameters,('generic_layers',),('paper_edge',),'tracks'),
+        PipelineSpec('corrugated_wave_projection_v1',CorrugatedProjectionPipeline,ProjectionParameters,('corrugated',),('board',),'projection'),
     ):registry.register(spec)
     return registry
 

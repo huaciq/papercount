@@ -40,7 +40,7 @@ class DetectionResult:
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-compatible summary, excluding internal image and signal arrays."""
-        return deepcopy({
+        data = {
             "count": self.count, "confidence": self.confidence,
             "confidence_interpretation": "uncalibrated consistency score; not a probability",
             "status": self.status, "warnings": self.warnings, "period": self.period,
@@ -54,7 +54,18 @@ class DetectionResult:
             "pipeline_id": self.pipeline_id,"recipe_id": self.recipe_id,"count_unit": self.count_unit,
             "resolved_recipe": self.resolved_recipe,
             "instances": [instance.to_dict() for instance in self.instances],
-        })
+        }
+        if self.raw_result.debug_info.get('algorithm')=='corrugated_wave_projection':
+            from .pipelines.corrugated_projection.output import public_summary
+            data['wave_projection']=public_summary(self.raw_result)
+        return deepcopy(data)
+
+    @property
+    def core_layers(self):
+        if self.raw_result.debug_info.get('algorithm')!='corrugated_wave_projection':
+            return []
+        from .pipelines.corrugated_projection.output import core_coordinates
+        return core_coordinates(self.raw_result)
 
 
 class PaperDetector:
@@ -139,7 +150,7 @@ class PaperDetector:
             original_shape=original_shape, detection_shape=tuple(raw.debug_info.get('image_shape', detection_image.shape)),
             rotation_ccw_degrees=90 if rotate_ccw else 0, tracks=tracks, raw_result=raw,
         )
-        if raw.debug_info.get('algorithm')=='narrow_regions':
+        if raw.debug_info.get('algorithm') in {'narrow_regions','corrugated_wave_projection'}:
             from .region_output import box_coordinates
             result.boxes=box_coordinates(raw)
         from .instances import counted_instances

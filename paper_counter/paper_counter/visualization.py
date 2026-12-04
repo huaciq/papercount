@@ -121,6 +121,9 @@ def save_overlay(result: PaperCountResult, directory: Path, config: CounterConfi
 def save_debug(result: PaperCountResult, output: str | Path, config: CounterConfig) -> None:
     from .exports import save_recipe_metadata
     save_recipe_metadata(result,output)
+    if result.debug_info.get('algorithm')=='corrugated_wave_projection':
+        from .pipelines.corrugated_projection.output import save_projection
+        return save_projection(result,output,config,full=True)
     if result.debug_info.get('algorithm')=='narrow_regions':
         from .region_output import save_regions
         return save_regions(result,output,config,full=True)

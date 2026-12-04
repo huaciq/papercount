@@ -24,9 +24,11 @@ def counted_instances(count,unit,boxes,tracks):
     instances=[]
     for box in boxes:
         inferred=bool(box.get('thickness_inferred',False))
+        evidence = ((Evidence('wave_core_layer',core,True) for core in box['core_layer_ids'])
+                    if 'core_layer_ids' in box else (Evidence('body_section',box['id'],not inferred),))
         instances.append(PaperInstance(f"region:{box['number']}",unit,'body_polygon',
             dict(polygon=box['input_polygon'],xyxy=box['input_xyxy']),
-            (Evidence('body_section',box['id'],not inferred),),state='inferred' if inferred else 'unverified'))
+            tuple(evidence),state=box.get('instance_state','inferred' if inferred else 'unverified')))
     for track in tracks:
         points=[dict(x=p['input_x'],y=p['input_y'],strip_index=p['strip_index']) for p in track['observations']]
         instances.append(PaperInstance(f"track:{track['track_id'] or track['number']}",unit,'measured_boundary',

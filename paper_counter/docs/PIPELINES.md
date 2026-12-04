@@ -29,8 +29,11 @@ python infer.py --recipe corrugated_side_v1
 | `regions_generic_v1` | `GenericRegionsPipeline` | regions | optical_unit，明确可见的光学结构 |
 | `corrugated_side_v1` | `CorrugatedBodyPipeline` | regions | board，候选整块瓦楞纸身 |
 | `tracks_existing_v1` | `ExistingTracksPipeline` | tracks | paper_edge，原有计数边界 |
+| `corrugated_wave_projection_v1` | `CorrugatedProjectionPipeline` | projection | board，波浪芯层检测后归组的纸板假设 |
 
 单位是算法声明的观测/计数语义，不代表物理身份已获真值确认。历史置信分数继续作为一致性分数，不能跨策略按概率比较。
+波浪投影使用自己的前处理、双通道观测和多瓦归组，不调用旧 regions 的纸身分段；旧 `CounterConfig` 只用作导出适配。
+其固定材料参数、批量材料映射及不确定性输出见 [波浪投影说明](CORRUGATED_PROJECTION.md)。
 轨迹增强版本仍可使用 `preset="tracks_preprocessed"`、`preset="paper_layers_v4"` 等旧别名。
 
 ## 参数与资源

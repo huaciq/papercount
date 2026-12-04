@@ -25,7 +25,7 @@ print(result.status, result.warnings)
 data = result.to_dict()  # 可直接 json.dumps(data, ensure_ascii=False)
 ```
 
-图像须使纸层沿 y 轴上下排列。当前测试集和验证集的横向拍摄图需要 `rotate_ccw=True`，即逆时针旋转 90°。已经按上下排列的图像使用默认值 `False`；接口不会自动判断方向，也不会缩放检测图像。
+原 tracks 默认预设须使纸层沿 y 轴上下排列，横向拍摄图需要 `rotate_ccw=True`，即逆时针旋转 90°。已经按上下排列的图像使用默认值 `False`；自动方向判断和几何变换取决于所选策略，波浪投影配方默认自动旋正并保留原生像素尺度。
 
 ## 批量与内存图像
 
@@ -41,13 +41,14 @@ result2 = detector.detect("另一张.bmp", rotate_ccw=True, output_dir="result/s
 
 支持 `str` / `pathlib.Path` 路径（包括中文路径），或非空 NumPy 数组。数组支持 uint8 / uint16 灰度、BGR 或完全不透明 BGRA。Pillow/RGB 图像须先转 BGR；透明图须先合成背景。不会修改传入数组。调用默认不写文件；`output_dir` 指定后生成检测图、坐标 CSV/JSON 和精简诊断，同名文件会覆盖。每张图请使用单独输出目录。
 
-## 两套算法
+## 算法与材料策略
 
-清理后只保留 `tracks` 与 `regions`。可直接选择：
+旧平铺配置保留 `tracks` 与 `regions`，新的波浪投影通过独立配方选择：
 
 ```python
 tracks = PaperDetector(preset="tracks")
 corrugated = PaperDetector(recipe="corrugated_side_v1")  # 瓦楞纸框检测策略
+projection = PaperDetector(recipe="corrugated_wave_projection_v1")  # 独立波浪检测与多瓦归组
 regions = PaperDetector(preset="regions")
 result = regions.detect("图片.bmp", output_dir="output/regions")
 print(result.count, result.boxes)
@@ -59,6 +60,11 @@ result = preprocessed.detect("图片.bmp", rotate_ccw=True)
 `tracks` 是原默认命令行配置的别名；`tracks_preprocessed` 在 tracks 前端增加横向抑噪和暗缝增强，并保留原图作为 RAW 证据；自定义打开 `auto_geometry_enabled` 后可增加小角度自动旋正；`regions` 使用包内随附的225像素三条带矩形框配置，启用自动几何预处理。
 上文“不自动缩放或判断方向”适用于原 tracks 默认预设；regions 的自动几何行为由其配置决定。
 `e3_3`、`paper_layers_v4` 是 tracks 的配置版本，不是额外算法。原 API 默认预设没有改变。
+
+波浪投影返回的 `count` 是所选完整纸板分组假设，需同时读取 `status`、`warnings` 和
+`result.to_dict()["wave_projection"]` 中的分组候选、条件范围及未归属芯层；`result.core_layers` 提供原图芯层范围。
+每张固定为双瓦/三瓦时，应通过配方的 `parameters.grouping.flute_layers_per_board` 指定 2/3；
+材料未知时保留自动模式。完整示例与输出语义见 [波浪投影说明](docs/CORRUGATED_PROJECTION.md)。
 
 ## 配置版本
 

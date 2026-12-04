@@ -1,5 +1,8 @@
 # 瓦楞纸框检测
 
+另有独立实验路线 `corrugated_wave_projection_v1`，从波浪芯层投影出发进行单/双/三瓦纸板归组。
+它不调用下面的接触缝分段算法，使用说明见 [波浪投影与归组](CORRUGATED_PROJECTION.md)，设计分析见 [算法分析](CORRUGATED_PROJECTION_ANALYSIS.md)。
+
 迁移后推荐 `PaperDetector(recipe="corrugated_side_v1")` 或命令行 `--recipe corrugated_side_v1`。
 瓦楞纸策略独立管理准备、分段与验证，数值算法保持原行为；旧配置与预设仍兼容。见 [流水线说明](PIPELINES.md)。
 
