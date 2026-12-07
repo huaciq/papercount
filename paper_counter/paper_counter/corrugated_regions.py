@@ -118,7 +118,7 @@ def observe_seams(raw, valid, pitch):
         thickness_creates_boundaries=False)
 
 
-def segment_corrugated_bodies(raw, valid, bands, units, pitch=None):
+def segment_corrugated_bodies(raw, valid, bands, units, pitch=None, *, seam_skip_policy=None):
     centers = np.array(sorted(b['center'] for b in bands), dtype=float)
     lobe_spacing = float(np.median(np.diff(centers))) if len(centers) >= 3 else 7.
     # The global ACF can lock onto fine optical texture. Several independently
@@ -172,26 +172,12 @@ def segment_corrugated_bodies(raw, valid, bands, units, pitch=None):
             else:
                 positions, seams = positions[:-1], seams[:-1]
     a, b = int(positions[0]), int(positions[-1])
-    costs = np.full(len(positions), np.inf)
-    parent = np.full(len(positions), -1, int)
-    costs[0] = 0.
-    for end in range(1, len(positions)):
-        starts = np.arange(end)
-        heights = positions[end]-positions[starts]-dark_prefix[positions[end]]+dark_prefix[positions[starts]]
-        # Relative duration grows with a missing body, whereas log-duration
-        # lets one giant rectangle become cheaper than many observed sheets.
-        z = abs(heights/reference-1.)/.35
-        duration = 2*(np.sqrt(1+z*z)-1)
-        # Missing seams remain unresolved thick bodies. There is no maximum
-        # duration or fallback cut that can tile a seam-free bright rectangle.
-        boundary = 0. if end == len(positions)-1 else .5+2*(1-seams[end-1]['coverage'])
-        values = costs[starts]+duration+boundary
-        pick = int(np.argmin(values))
-        costs[end], parent[end] = float(values[pick]), int(starts[pick])
-    indices = [len(positions)-1]
-    while indices[-1] > 0:
-        indices.append(int(parent[indices[-1]]))
-    indices = indices[::-1]
+    from .pipelines.corrugated_body.segmentation import select_observed_partition
+    skip_costs = None
+    if seam_skip_policy is not None:
+        skip_costs, selection = seam_skip_policy(seams, evidence)
+        audit['boundary_selection'] = selection
+    indices, sequence_cost = select_observed_partition(positions, seams, dark_prefix, reference, skip_costs)
     output = []
     audit['background_intervals_excluded'] = []
     dark_intervals = evidence['dark_intervals']
@@ -219,7 +205,7 @@ def segment_corrugated_bodies(raw, valid, bands, units, pitch=None):
             evidence=dict(corrugated_body=dict(source_unit_ids=sources,
                 boundary_source='observed_transverse_seams', reference_height=reference,
                 optical_bands_are_not_sheets=True))))
-    audit.update(after_count=len(output), normal_height=reference, sequence_cost=float(costs[-1]),
+    audit.update(after_count=len(output), normal_height=reference, sequence_cost=sequence_cost,
         selected_seams=positions[indices[1:-1]].tolist(),
         rejected_seams=[s for i,s in enumerate(seams,1) if i not in indices],
         actions=[dict(action='partition_at_observed_seams_only', bounds=positions[indices].tolist())])

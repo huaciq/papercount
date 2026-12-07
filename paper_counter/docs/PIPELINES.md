@@ -27,7 +27,9 @@ python infer.py --recipe corrugated_side_v1
 | 配方 | 策略 | 方法族 | 计数单位 |
 | --- | --- | --- | --- |
 | `regions_generic_v1` | `GenericRegionsPipeline` | regions | optical_unit，明确可见的光学结构 |
+| `nail_film_regions_v1` | `NailFilmRegionsPipeline` | regions | optical_unit，薄膜成像条纹 |
 | `corrugated_side_v1` | `CorrugatedBodyPipeline` | regions | board，候选整块瓦楞纸身 |
+| `corrugated_side_v2` | `CorrugatedBodyV2Pipeline` | regions | board，增加强实测缝隙舍弃代价 |
 | `tracks_existing_v1` | `ExistingTracksPipeline` | tracks | paper_edge，原有计数边界 |
 | `corrugated_wave_projection_v1` | `CorrugatedProjectionPipeline` | projection | board，波浪芯层检测后归组的纸板假设 |
 
@@ -35,6 +37,16 @@ python infer.py --recipe corrugated_side_v1
 波浪投影使用自己的前处理、双通道观测和多瓦归组，不调用旧 regions 的纸身分段；旧 `CounterConfig` 只用作导出适配。
 其固定材料参数、批量材料映射及不确定性输出见 [波浪投影说明](CORRUGATED_PROJECTION.md)。
 轨迹增强版本仍可使用 `preset="tracks_preprocessed"`、`preset="paper_layers_v4"` 等旧别名。
+
+`nail_film_regions_v1` 用于美甲薄膜的侧面成像。它根据原图条纹的重复对比度定位连续条纹带，
+裁出带边界的矩形，再按条纹极性和间距准备检测输入，交给通用三条带框检测。
+当检测框间距明显偏离原图条纹间距时，它会在选中的带内缩窄取样并复检。
+`film_crop.png` 保存原像素裁图，`debug_info.json` 中的 `geometry_preprocessing.film_band`
+记录裁剪范围和定位依据，`detection_boxes.json` 的 `input_polygon` 可用于回画原图。
+
+```powershell
+python scripts/batch_detect.py --datasets "261119美甲-h韩国" --recipe nail_film_regions_v1
+```
 
 ## 参数与资源
 
@@ -63,6 +75,7 @@ runtime:
 ```
 
 通用框检测另有自己的 `structure`、`signal_mode` 参数；瓦楞纸参数不接收这些通用结构开关或轨迹开关。
+瓦楞纸 v2 增加专用 `segmentation` 参数组；v1 的配置与数值行为保留。算法差异及研究结果见 [CORRUGATED.md](CORRUGATED.md)。
 轨迹参数分为 `profile`、`preparation`、受限的 `overrides`，数值验证暂复用旧轨迹配置实现。
 `runtime` 管理显示尺寸、调试块大小及导出模式，不参与纸身身份判定。
 未知键、材料/计数单位与策略不匹配、非法参数、重复选择入口都会明确报错。

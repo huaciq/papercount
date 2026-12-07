@@ -49,8 +49,12 @@ class PipelineRegistry:
 def get_registry():
     from .pipelines.regions_generic.pipeline import GenericRegionsPipeline
     from .pipelines.regions_generic.parameters import RegionsParameters
+    from .pipelines.nail_film.pipeline import NailFilmRegionsPipeline
+    from .pipelines.nail_film.parameters import NailFilmParameters
     from .pipelines.corrugated_body.pipeline import CorrugatedBodyPipeline
     from .pipelines.corrugated_body.parameters import CorrugatedParameters
+    from .pipelines.corrugated_body.pipeline_v2 import CorrugatedBodyV2Pipeline
+    from .pipelines.corrugated_body.parameters_v2 import CorrugatedV2Parameters
     from .pipelines.tracks_existing.pipeline import ExistingTracksPipeline
     from .pipelines.tracks_existing.parameters import TracksParameters
     from .pipelines.corrugated_projection.pipeline import CorrugatedProjectionPipeline
@@ -58,7 +62,9 @@ def get_registry():
     registry=PipelineRegistry()
     for spec in (
         PipelineSpec('regions_generic_v1',GenericRegionsPipeline,RegionsParameters,('generic_layers',),('optical_unit',),'regions'),
+        PipelineSpec('nail_film_regions_v1',NailFilmRegionsPipeline,NailFilmParameters,('nail_film',),('optical_unit',),'regions'),
         PipelineSpec('corrugated_body_v1',CorrugatedBodyPipeline,CorrugatedParameters,('corrugated',),('board',),'regions'),
+        PipelineSpec('corrugated_body_v2',CorrugatedBodyV2Pipeline,CorrugatedV2Parameters,('corrugated',),('board',),'regions'),
         PipelineSpec('tracks_existing_v1',ExistingTracksPipeline,TracksParameters,('generic_layers',),('paper_edge',),'tracks'),
         PipelineSpec('corrugated_wave_projection_v1',CorrugatedProjectionPipeline,ProjectionParameters,('corrugated',),('board',),'projection'),
     ):registry.register(spec)

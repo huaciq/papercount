@@ -1,6 +1,6 @@
 # 纸张计数：区域、轨迹与波浪投影
 
-材料策略现通过统一引擎和配方调度。瓦楞纸推荐 `--recipe corrugated_side_v1`；
+材料策略现通过统一引擎和配方调度。瓦楞纸当前研究版使用 `--recipe corrugated_side_v2`，`corrugated_side_v1` 保留为迁移基线；
 普通区域与原轨迹分别使用 `regions_generic_v1`、`tracks_existing_v1`。
 旧配置、旧预设继续兼容。API、目录和新增策略方式见 [流水线迁移说明](docs/PIPELINES.md)。
 两人分支协作、首次克隆及开发环境说明见 [协作指南](docs/COLLABORATION.md)。

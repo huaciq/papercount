@@ -47,7 +47,7 @@ result2 = detector.detect("另一张.bmp", rotate_ccw=True, output_dir="result/s
 
 ```python
 tracks = PaperDetector(preset="tracks")
-corrugated = PaperDetector(recipe="corrugated_side_v1")  # 瓦楞纸框检测策略
+corrugated = PaperDetector(recipe="corrugated_side_v2")  # 当前瓦楞纸研究版；v1 可用于对照
 projection = PaperDetector(recipe="corrugated_wave_projection_v1")  # 独立波浪检测与多瓦归组
 regions = PaperDetector(preset="regions")
 result = regions.detect("图片.bmp", output_dir="output/regions")

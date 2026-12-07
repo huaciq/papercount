@@ -1,0 +1,11 @@
+schema_version: 1
+recipe_id: nail_film_regions_v1
+pipeline: nail_film_regions_v1
+material_family: nail_film
+count_unit: optical_unit
+capture_profile: unspecified_v1
+parameters:
+  target_spacing_px: 18.0
+  smoothing_spacing_ratio: 0.16
+runtime:
+  export: compact

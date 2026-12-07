@@ -32,6 +32,8 @@ def save_regions(result,directory,cfg,full=False):
     from .visualization import save_overlay,write_png,display_uint8
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
     metadata=save_overlay(result,directory,cfg);rows=box_coordinates(result,metadata)
+    if 'film_crop' in result.artifacts:
+        write_png(directory/'film_crop.png',result.artifacts['film_crop'])
     def write(name,value):
         (directory/name).write_text(json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
     write('detection_boxes.json',dict(count=result.count,unit=result.debug_info['region_detection']['unit'],

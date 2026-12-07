@@ -3,7 +3,8 @@
 另有独立实验路线 `corrugated_wave_projection_v1`，从波浪芯层投影出发进行单/双/三瓦纸板归组。
 它不调用下面的接触缝分段算法，使用说明见 [波浪投影与归组](CORRUGATED_PROJECTION.md)，设计分析见 [算法分析](CORRUGATED_PROJECTION_ANALYSIS.md)。
 
-迁移后推荐 `PaperDetector(recipe="corrugated_side_v1")` 或命令行 `--recipe corrugated_side_v1`。
+当前研究版使用 `PaperDetector(recipe="corrugated_side_v2")` 或命令行 `--recipe corrugated_side_v2`。
+迁移基线 `corrugated_side_v1` 和旧 `preset="corrugated"` 仍可用于对照。
 瓦楞纸策略独立管理准备、分段与验证，数值算法保持原行为；旧配置与预设仍兼容。见 [流水线说明](PIPELINES.md)。
 
 瓦楞纸使用 `configs/corrugated.yaml` 或 `PaperDetector(preset="corrugated")`。
@@ -13,6 +14,7 @@
 ```powershell
 conda activate pytorch
 python scripts/batch_detect.py --input "F:\纸张\数据\261112瓦楞纸" --config configs/corrugated.yaml
+python scripts/batch_detect.py --input "F:\纸张\数据\261112瓦楞纸" --recipe corrugated_side_v2
 ```
 
 自动几何先通过亮度双群体提取纸堆主体，排除远离主体的孤立亮夹具；邻近较暗纸层必须有灰度边缘证据才能扩展 ROI。
@@ -35,3 +37,26 @@ python scripts/batch_detect.py --input "F:\纸张\数据\261112瓦楞纸" --conf
 
 规则没有使用图片编号、人工张数或本批图片的预期计数。缺少逐层真值时，只能检查框位置、
 背景误检和切分证据，不能把计数变化当作准确率提升。
+
+## v2：强实测缝隙与非均匀厚度
+
+第一轮材料算法优化调整了分段目标函数。原实现对保留边界收取代价，却不显式计算舍弃强实测缝隙的损失；
+厚度排序可能因此跳过清楚的横向灰缝，转而选择更接近等厚位置的弱纹理。
+v2 增加了舍弃强缝隙的代价，让原始灰度证据可以抵消小幅厚度变化。
+
+强缝隙同时要求较高的逐列支持、足够的相对灰度凹槽深度和较少的亮筋跨越。
+它是软约束，不要求强缝全部成为切线；内部多层结构和宽空背景仍由整段序列共同判定。
+新增代价默认与原有最小保留边界代价相同，避免把所有内部暗纹都变成独立纸身。
+
+候选生成、空腔亮筋否决、ROI 和外侧薄残片规则沿用 v1，切线位置只能来自同一批实测候选。
+没有采用直接放宽弱缝候选的实验方案：该方案在过曝纸面上产生了额外误切。
+
+v2 配方新增 `parameters.segmentation`，包含舍弃强缝隙的代价、支持覆盖、亮筋比例及相对凹槽深度条件。
+将 `strong_seam_skip_cost` 设为 0 可用于消融对照；旧平铺配置仍选择 v1，需用新配方显式选择 v2。
+审计中的 `thickness_postprocess.boundary_selection` 保存每条候选的原始支持、舍弃代价、是否被选中及未选中的强候选。
+
+本轮基线、离线实验、测试和全量结果在 `output/corrugated_body_v2_20261116/`。
+完整测试 450 项通过；60 张全部导出，6 张计数变化、14 张边界变化，46 张检测图字节一致。
+17、22 图由 25 变为 26，18 图保持 26；27、47、55 图的既有处理保持不变。
+这些是行为和证据核对，尚不能作为准确率评价。仍有 15 张图带宽纸身待复核标记，详见该目录的 `REPORT.md` 与 `REVIEW.html`。
+开放空腔、压实、过曝和模糊样本需要分别复核；v2 不保证恢复没有可见接触缝的纸张。
