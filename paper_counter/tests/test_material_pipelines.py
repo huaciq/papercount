@@ -16,9 +16,17 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize('recipe,preset',[
-    ('regions_generic_v1','regions'),('corrugated_side_v1','corrugated'),('tracks_existing_v1','tracks')])
+    ('regions_generic_v1','regions'),('corrugated_side_v2','corrugated'),('tracks_existing_v1','tracks')])
 def test_named_recipes_preserve_existing_effective_settings(recipe,preset):
     assert PaperDetector(recipe=recipe).config==PaperDetector(preset=preset).config
+
+
+@pytest.mark.parametrize('recipe', [
+    'corrugated_side_v1', 'corrugated_wave_projection_v1', 'corrugated_wave_projection_strip_v1',
+])
+def test_retired_corrugated_recipes_fail_explicitly(recipe):
+    with pytest.raises(ValueError, match='Unknown recipe'):
+        PaperDetector(recipe=recipe)
 
 
 @pytest.mark.parametrize('preset',['tracks','regions','corrugated','tracks_preprocessed','paper_layers_v4'])
@@ -53,7 +61,7 @@ def test_compatibility_retains_unused_legacy_fields_and_rejects_shadow_settings(
     (('unexpected',),1),
 ])
 def test_recipe_errors_fail_before_inference(path,value):
-    payload=Recipe.load('corrugated_side_v1').to_dict()
+    payload=Recipe.load('corrugated_side_v2').to_dict()
     target=payload
     for key in path[:-1]:target=target[key]
     target[path[-1]]=value
@@ -117,7 +125,7 @@ def test_a_new_registered_pipeline_requires_no_engine_or_counter_branch(monkeypa
 
 
 def test_new_and_legacy_configuration_inputs_are_unambiguous(tmp_path):
-    recipe=Recipe.load('corrugated_side_v1')
+    recipe=Recipe.load('corrugated_side_v2')
     with pytest.raises(ValueError):PaperDetector(recipe=recipe,preset='tracks')
     with pytest.raises(ValueError):PaperDetector(recipe=recipe,config=CounterConfig())
     import yaml

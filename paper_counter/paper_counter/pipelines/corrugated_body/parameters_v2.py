@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 import math
 
-from .parameters import CorrugatedParameters
+from ...config import CounterConfig
 from ..parameters import RegionPreparationParameters, RegionObservationParameters, strict_fields
 
 
@@ -34,7 +34,9 @@ class CorrugatedBoundaryParameters:
 
 
 @dataclass(frozen=True)
-class CorrugatedV2Parameters(CorrugatedParameters):
+class CorrugatedV2Parameters:
+    preparation: RegionPreparationParameters = field(default_factory=RegionPreparationParameters)
+    observation: RegionObservationParameters = field(default_factory=RegionObservationParameters)
     segmentation: CorrugatedBoundaryParameters = field(default_factory=CorrugatedBoundaryParameters)
 
     def __post_init__(self):
@@ -53,3 +55,16 @@ class CorrugatedV2Parameters(CorrugatedParameters):
             if name in values:
                 values[name] = kind.from_dict(values[name])
         return cls(**values)
+
+    @classmethod
+    def from_legacy(cls, config):
+        return cls(RegionPreparationParameters.from_legacy(config),
+                   RegionObservationParameters.from_legacy(config))
+
+    def to_config(self, runtime):
+        return CounterConfig(algorithm='regions', region_material='corrugated', region_structure='auto',
+                             region_signal_mode='three_strip', **self.preparation.legacy_fields(),
+                             **self.observation.legacy_fields(), **runtime.legacy_fields())
+
+    def to_dict(self):
+        return asdict(self)

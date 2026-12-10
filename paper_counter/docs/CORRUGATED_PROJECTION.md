@@ -1,4 +1,4 @@
-# 波浪投影与多瓦纸板归组：独立算法 v1
+# 波浪投影与多瓦纸板归组
 
 这是独立于接触缝分段的实验策略。输入可以是 uint8/uint16 灰度或不透明彩色图；自动方向判断、旋正和原图坐标还原由本策略负责。处理保留原生像素尺度，不使用旧 regions 的约 225 px 窄区或周期缩放。
 
@@ -8,7 +8,7 @@
 
 ```powershell
 conda activate pytorch
-python main.py --image "图片.bmp" --recipe corrugated_wave_projection_v1 --output output/projection_single --full-debug
+python main.py --image "图片.bmp" --recipe corrugated_wave_projection_strip_v2 --output output/projection_single --full-debug
 python scripts/batch_detect.py --input "F:\纸张\数据\261116瓦楞纸" --recipe corrugated_wave_projection_strip_v2 --material-map configs/corrugated_projection_261116_materials.json --output output/projection_batch
 python scripts/report_projection_batch.py output/projection_batch
 ```
@@ -18,7 +18,7 @@ python scripts/report_projection_batch.py output/projection_batch
 ```python
 from paper_counter import PaperDetector, Recipe
 
-payload = Recipe.load("corrugated_wave_projection_v1").to_dict()
+payload = Recipe.load("corrugated_wave_projection_strip_v2").to_dict()
 payload["parameters"]["grouping"]["flute_layers_per_board"] = 2  # 每张确实为双瓦时设置
 detector = PaperDetector(recipe=Recipe.from_dict(payload))
 result = detector.detect("图片.bmp", output_dir="output/projection_double")
@@ -56,17 +56,17 @@ print(result.to_dict()["wave_projection"]["grouping"])
 - `projection_source.png` 显示照明校正和轻度去噪后的梯度输入。`projection_support.png` 标记可以贡献投影的像素。
 - `wave_activity.png` 显示由斜向梯度计算出的波浪活动。各窗口沿旋正图 **X 方向**逐行汇总，曲线的行位置为 **Y**。`projection_profiles.png` 同时显示窗口曲线、融合结果和平纸证据。数值存于 `projection_arrays.npz`。
 
-在配方里设置 `parameters.preparation.refine_stack_crop: true` 可以试用旋正后二次裁剪。该选项把第一次裁出的纸堆作为旋转的采样范围，在纸堆首末有足够宽度支持的行之外保留照明校正余量，再去掉上下余白。投影仍保留原生尺度和足够的横向波浪周期。裁剪偏移计入原图坐标变换。
+条带 v2 用 `parameters.preparation.refine_stack_crop: true` 启用旋正后的二次裁剪。该选项把第一次裁出的纸堆作为旋转的采样范围，在纸堆首末有足够宽度支持的行之外保留照明校正余量，再去掉上下余白。投影仍保留原生尺度和足够的横向波浪周期。裁剪偏移计入原图坐标变换。
 
-筛选后的 123 张样本中，试验裁剪收紧了 20 张。15 张长方形每张去掉 285～336 行余白，估计仍均为 26 张。另有两张的估计计数受旋转边角像素范围影响而变化。该选项默认关闭。7 张的 [裁剪和投影过程对照](../output/corrugated_projection_preprocessing_20261117/REVIEW.html) 可分别查看上一轮与试验结果。
+筛选后的 123 张样本中，试验裁剪收紧了 20 张。15 张长方形每张去掉 285～336 行余白，估计仍均为 26 张。另有两张的估计计数受旋转边角像素范围影响而变化。7 张的 [裁剪和投影过程对照](../output/corrugated_projection_preprocessing_20261117/REVIEW.html) 可分别查看上一轮与试验结果。
 
 ## 自适应窄条带
 
-`corrugated_wave_projection_strip_v1` 在定位、旋正与收紧上下边界后，横向扫描多个候选位置，保留一条 255 像素宽且贯穿纸堆高度的原生条带。评分使用局部方向一致的斜向响应、较弱高度区段的响应、纸堆行覆盖与亮部饱和比例。入选后沿整条带宽度投影，使用与该宽度相配的平滑和波浪强度验证确认候选芯层。双瓦和三瓦归组可以在实测强板缝处重新对齐，无法成组的芯层单列。
+`corrugated_wave_projection_strip_v2` 在定位、旋正与收紧上下边界后，横向扫描多个候选位置，保留一条 255 像素宽且贯穿纸堆高度的原生条带。评分使用局部方向一致的斜向响应、较弱高度区段的响应、纸堆行覆盖与亮部饱和比例。入选后沿整条带宽度投影，使用与该宽度相配的平滑和波浪强度验证确认候选芯层。双瓦和三瓦归组可以在实测强板缝处重新对齐，无法成组的芯层单列。
 
 条带宽度通过 `parameters.preparation.strip_width_px` 设定。`--full-debug` 生成 `strip_selection.png`（整块旋正图上的橙色选区）、`strip_selection.json`（候选位置与评分）以及实际送入检测的 `prepared_input.png`。`strip_selection` 中的 X 范围以选取条带前的旋正裁图为基准，最终检测框继续映射到原图坐标。
 
-`corrugated_wave_projection_strip_v2` 增加横向波浪跨度检查，剔除集中在少数列的毛边响应。合并过宽的候选带根据连续、倾斜或局部偏暗的面纸分开。对于在主条带中响应较弱的波浪，在附近条带核验其位置及重复性。两个已测芯层之间缺少局部波峰时，要求旁边至少两条候选条带在相同邻层之间观测到独立波浪，并且主条带要有连续上下边界和可测响应，才恢复并标为待核。无法核验但仍有波浪证据的区域会保留间隙，邻框在其边缘结束。
+横向波浪跨度检查会剔除集中在少数列的毛边响应。合并过宽的候选带根据连续、倾斜或局部偏暗的面纸分开。对于在主条带中响应较弱的波浪，在附近条带核验其位置及重复性。两个已测芯层之间缺少局部波峰时，要求旁边至少两条候选条带在相同邻层之间观测到独立波浪，并且主条带要有连续上下边界和可测响应，才恢复并标为待核。无法核验但仍有波浪证据的区域会保留间隙，邻框在其边缘结束。
 
 ```powershell
 python scripts/batch_detect.py --input "F:\纸张\数据\261116瓦楞纸" --recipe corrugated_wave_projection_strip_v2 --material-map configs/corrugated_projection_261116_materials.json --full-debug --output output/corrugated_projection_strip_test

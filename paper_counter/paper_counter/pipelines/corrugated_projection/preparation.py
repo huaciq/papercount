@@ -28,7 +28,7 @@ def deskewed_row_bounds(image, valid, parameters):
     return (top, bottom) if top + height - bottom >= parameters.padding_px else (0, height)
 
 
-def prepare(image, parameters):
+def prepare(image, parameters, *, auto_quarter_turn=True):
     gray = to_gray(image)
     if gray.size > parameters.max_pixels:
         raise ValueError('Projection image exceeds preparation.max_pixels')
@@ -40,7 +40,8 @@ def prepare(image, parameters):
     x1, y1, x2, y2 = 0, 0, w, h
     oriented = gray8
     if parameters.automatic_geometry:
-        quarter, axis = estimate_quarter_turn(gray8)
+        if auto_quarter_turn:
+            quarter, axis = estimate_quarter_turn(gray8)
         if quarter:
             oriented = np.rot90(gray8).copy()
             coarse = np.array([[0., 1., 0.], [-1., 0., w-1.], [0., 0., 1.]])

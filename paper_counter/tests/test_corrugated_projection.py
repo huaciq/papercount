@@ -11,7 +11,7 @@ import pytest
 
 from paper_counter import PaperDetector, Recipe
 from paper_counter.pipelines.corrugated_projection.grouping import group_cores
-from paper_counter.pipelines.corrugated_projection.parameters import ProjectionGrouping
+from paper_counter.pipelines.corrugated_projection.parameters import ProjectionGrouping, ProjectionParameters
 
 
 def wave_boards(structures=(2, 2, 2), width=540, heights=(28,), seam=4):
@@ -38,8 +38,13 @@ def wave_boards(structures=(2, 2, 2), width=540, heights=(28,), seam=4):
     return image, cores, boards
 
 
+def full_width_recipe():
+    return Recipe(recipe_id='full_width_projection_test', material_family='corrugated', count_unit='board',
+                  pipeline='corrugated_wave_projection_v1', parameters=ProjectionParameters())
+
+
 def detector(k=None, **overrides):
-    payload = Recipe.load('corrugated_wave_projection_v1').to_dict()
+    payload = full_width_recipe().to_dict()
     payload['parameters']['preparation']['automatic_geometry'] = False
     payload['parameters']['grouping']['flute_layers_per_board'] = k
     for key, value in overrides.items():
@@ -97,14 +102,14 @@ def test_fixed_structure_mismatch_does_not_round_up_or_invent_a_core():
 
 @pytest.mark.parametrize('value', [True, 0, 4, 2.5, float('nan')])
 def test_invalid_material_parameters_fail_before_inference(value):
-    payload = Recipe.load('corrugated_wave_projection_v1').to_dict()
+    payload = Recipe.load('corrugated_wave_projection_strip_v2').to_dict()
     payload['parameters']['grouping']['flute_layers_per_board'] = value
     with pytest.raises(ValueError):
         Recipe.from_dict(payload)
 
 
 def test_recipe_roundtrip_and_unknown_parameter_validation():
-    recipe = Recipe.load('corrugated_wave_projection_v1')
+    recipe = Recipe.load('corrugated_wave_projection_strip_v2')
     assert Recipe.from_dict(recipe.to_dict()).to_dict() == recipe.to_dict()
     payload = recipe.to_dict()
     payload['parameters']['observation']['expected_count'] = 24
@@ -134,7 +139,7 @@ def test_blank_and_uint16_unicode_export(tmp_path):
 def test_auto_geometry_restores_original_coordinates_under_manual_rotation():
     image, _, _ = wave_boards((2, 2, 2))
     original = np.rot90(image, -1).copy()
-    payload = Recipe.load('corrugated_wave_projection_v1').to_dict()
+    payload = full_width_recipe().to_dict()
     payload['parameters']['grouping']['flute_layers_per_board'] = 2
     engine = PaperDetector(recipe=Recipe.from_dict(payload))
     automatic = engine.detect(original)
@@ -174,7 +179,7 @@ def test_adaptive_strip_projects_clear_region_and_remaps_original_coordinates(tm
 
     image, _, boards = wave_boards((1, 1, 1), width=780)
     image[boards[0][0]:boards[-1][1], :500] = 254
-    payload = Recipe.load('corrugated_wave_projection_strip_v1').to_dict()
+    payload = Recipe.load('corrugated_wave_projection_strip_v2').to_dict()
     payload['parameters']['preparation']['automatic_geometry'] = False
     payload['parameters']['grouping']['flute_layers_per_board'] = 1
     payload['runtime']['export'] = 'full_debug'
@@ -313,7 +318,7 @@ def test_material_map_longest_directory_match_and_missing_entry(tmp_path):
     from scripts.batch_detect import material_assignments, directory_prefix
     path=tmp_path/'map.json'
     path.write_text(json.dumps({'paper':1,'paper/double':2}),encoding='utf-8')
-    recipe=Recipe.load('corrugated_wave_projection_v1')
+    recipe=Recipe.load('corrugated_wave_projection_strip_v2')
     _, selected=material_assignments(path,['paper/a.png','paper/double/b.png'],recipe)
     assert selected=={'paper/a.png':1,'paper/double/b.png':2}
     with pytest.raises(ValueError,match='no matching'):

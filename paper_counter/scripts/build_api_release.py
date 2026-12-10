@@ -2,9 +2,26 @@
 from pathlib import Path
 import hashlib
 import os
+import shutil
+from tempfile import TemporaryDirectory
 import zipfile
 
 from setuptools.build_meta import build_wheel
+
+
+def build_clean_wheel(root: Path, dist: Path) -> Path:
+    with TemporaryDirectory(prefix="paper_counter_build_") as directory:
+        staging = Path(directory)
+        shutil.copytree(root / "paper_counter", staging / "paper_counter",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        for name in ("pyproject.toml", "API_README.md"):
+            shutil.copy2(root / name, staging / name)
+        previous = Path.cwd()
+        os.chdir(staging)
+        try:
+            return dist / build_wheel(str(dist))
+        finally:
+            os.chdir(previous)
 
 
 def main():
@@ -17,7 +34,7 @@ def main():
             (root / "paper_counter" / "presets" / name).write_bytes(config_path.read_bytes())
     dist = root / "dist"
     dist.mkdir(exist_ok=True)
-    wheel = dist / build_wheel(str(dist))
+    wheel = build_clean_wheel(root, dist)
     archive = dist / "paper_counter_api_0.1.0.zip"
     source_files = sorted((root / "paper_counter").rglob("*.py"))
     source_files += sorted((root / "paper_counter" / "presets").glob("*.yaml"))

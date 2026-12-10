@@ -46,7 +46,7 @@ def save_regions(result,directory,cfg,full=False):
     (directory/'boxes_README.md').write_text(
         '每个框只计一个完整结构。double_bright为亮暗亮，single_bright为单亮带；auto整图选择一次，同图不切换。\n'
         '三条带模式的框是共同边界约束下的水平纸身区段，内部允许暗色，框之间不重叠；曲线边界另存boundary_samples。\n'
-        '检测框坐标不含顶部标题；overlay_xyxy包含标题和显示缩放。input_polygon已经还原预处理和手动旋转。\n'
+        '检测框坐标不含顶部标题；overlay_xyxy包含标题和显示缩放。input_polygon已映回输入原图。\n'
         'input_xyxy是该四边形的外接框，可能大于实际纸身。NMS在方向对齐图中执行，不能用原图大外接框重新合并相邻纸。\n'
         '框数量不是原边缘/亮线计数，旧真值不自动沿用或除二；物理纸张身份需要完整结构标注。\n',encoding='utf-8')
     if full:

@@ -17,7 +17,7 @@ class CorrugatedProjectionPipeline:
 
     def run(self, frame, recipe):
         p = recipe.parameters
-        prepared, valid = prepare(frame.image, p.preparation)
+        prepared, valid = prepare(frame.image, p.preparation, auto_quarter_turn=frame.auto_quarter_turn)
         stack_before_strip = None
         if p.preparation.strip_width_px is not None:
             stack_before_strip = prepared.image

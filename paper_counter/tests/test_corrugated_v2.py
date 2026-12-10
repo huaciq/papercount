@@ -119,4 +119,6 @@ def test_v2_recipe_api_exports_replayable_material_decisions(tmp_path):
     audit=result.raw_result.debug_info['region_detection']['thickness_postprocess']
     assert audit['algorithm']=='evidence_guided_corrugated_body_sections_v2'
     assert all(e['y'] in audit['selected_seams'] for e in audit['boundary_selection']['seam_evidence'] if e['selected'])
-    assert PaperDetector(preset='corrugated').recipe.pipeline=='corrugated_body_v1'
+    preset = PaperDetector(preset='corrugated')
+    assert preset.recipe.pipeline == 'corrugated_body_v2'
+    assert preset.recipe.parameters == base.parameters

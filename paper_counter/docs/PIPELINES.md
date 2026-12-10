@@ -7,7 +7,7 @@
 ```python
 from paper_counter import PaperDetector
 
-detector = PaperDetector(recipe="corrugated_side_v1")
+detector = PaperDetector(recipe="corrugated_side_v2")
 result = detector.detect("图片.bmp", output_dir="output/current")
 print(result.count, result.count_unit, result.pipeline_id)
 for instance in result.instances:
@@ -16,9 +16,9 @@ for instance in result.instances:
 
 ```powershell
 conda activate pytorch
-python main.py --image "图片.bmp" --recipe corrugated_side_v1 --output output/current
-python scripts/batch_detect.py --input "图片目录" --recipe corrugated_side_v1
-python infer.py --recipe corrugated_side_v1
+python main.py --image "图片.bmp" --recipe corrugated_side_v2 --output output/current
+python scripts/batch_detect.py --input "图片目录" --recipe corrugated_side_v2
+python infer.py --recipe corrugated_side_v2
 ```
 
 `infer.py` 继续使用文件头部的输入、输出路径。`--recipe` 选择新配方；未指定时继续使用原 `CONFIG_PATH`。
@@ -28,10 +28,9 @@ python infer.py --recipe corrugated_side_v1
 | --- | --- | --- | --- |
 | `regions_generic_v1` | `GenericRegionsPipeline` | regions | optical_unit，明确可见的光学结构 |
 | `nail_film_regions_v1` | `NailFilmRegionsPipeline` | regions | optical_unit，薄膜成像条纹 |
-| `corrugated_side_v1` | `CorrugatedBodyPipeline` | regions | board，候选整块瓦楞纸身 |
-| `corrugated_side_v2` | `CorrugatedBodyV2Pipeline` | regions | board，增加强实测缝隙舍弃代价 |
+| `corrugated_side_v2` | `CorrugatedBodyV2Pipeline` | regions | board，根据实测接缝分段的纸板 |
 | `tracks_existing_v1` | `ExistingTracksPipeline` | tracks | paper_edge，原有计数边界 |
-| `corrugated_wave_projection_v1` | `CorrugatedProjectionPipeline` | projection | board，波浪芯层检测后归组的纸板假设 |
+| `corrugated_wave_projection_strip_v2` | `CorrugatedProjectionPipeline` | projection | board，波浪芯层检测后归组的纸板假设 |
 
 单位是算法声明的观测/计数语义，不代表物理身份已获真值确认。历史置信分数继续作为一致性分数，不能跨策略按概率比较。
 波浪投影使用自己的前处理、双通道观测和多瓦归组，不调用旧 regions 的纸身分段；旧 `CounterConfig` 只用作导出适配。
@@ -55,10 +54,10 @@ python scripts/batch_detect.py --datasets "261119美甲-h韩国" --recipe nail_f
 
 ```yaml
 schema_version: 1
-recipe_id: my_corrugated_v1
+recipe_id: my_corrugated_v2
 material_family: corrugated
 count_unit: board
-pipeline: corrugated_body_v1
+pipeline: corrugated_body_v2
 capture_profile: unspecified_v1
 parameters:
   preparation:
@@ -75,7 +74,7 @@ runtime:
 ```
 
 通用框检测另有自己的 `structure`、`signal_mode` 参数；瓦楞纸参数不接收这些通用结构开关或轨迹开关。
-瓦楞纸 v2 增加专用 `segmentation` 参数组；v1 的配置与数值行为保留。算法差异及研究结果见 [CORRUGATED.md](CORRUGATED.md)。
+瓦楞接缝 v2 使用 `segmentation` 参数组。旧 `corrugated` 预设使用这组参数的默认值。见 [瓦楞纸框检测](CORRUGATED.md)。
 轨迹参数分为 `profile`、`preparation`、受限的 `overrides`，数值验证暂复用旧轨迹配置实现。
 `runtime` 管理显示尺寸、调试块大小及导出模式，不参与纸身身份判定。
 未知键、材料/计数单位与策略不匹配、非法参数、重复选择入口都会明确报错。

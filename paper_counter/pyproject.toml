@@ -13,6 +13,12 @@ dependencies = [
     "matplotlib>=3.6", "PyYAML>=6.0",
 ]
 
+[project.optional-dependencies]
+gui = ["PyQt5>=5.15,<6"]
+
+[project.gui-scripts]
+paper-counter-gui = "paper_counter.gui.__main__:main"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["paper_counter*"]

@@ -11,10 +11,10 @@ def bright_core_bounds(gray):return stack_bounds(gray,strict=True)
 def foreground_envelope_bounds(gray):return stack_bounds(gray,strict=False)
 
 
-def prepare_region_image(image,cfg,*,stack_locator):
+def prepare_region_image(image,cfg,*,stack_locator,auto_quarter_turn=True):
     if cfg.auto_geometry_enabled:
         prepared,geometry=prepare_geometry(image,cfg.geometry_target_spacing,
-            bounded_angle_analysis=True,auto_quarter_turn=True,center_width=cfg.narrow_width,
+            bounded_angle_analysis=True,auto_quarter_turn=auto_quarter_turn,center_width=cfg.narrow_width,
             preserve_extent=False,stack_locator=stack_locator)
     else:
         prepared,geometry=image,dict(enabled=False,applied=False,input_shape=list(image.shape),

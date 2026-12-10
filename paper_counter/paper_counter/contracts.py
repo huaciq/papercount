@@ -10,6 +10,7 @@ from .models import PaperCountResult
 class InputFrame:
     image: np.ndarray = field(repr=False)
     image_id: str | None = None
+    auto_quarter_turn: bool = True
 
 
 @dataclass

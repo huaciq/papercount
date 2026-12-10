@@ -1,15 +1,10 @@
 # 瓦楞纸框检测
 
-另有独立实验路线 `corrugated_wave_projection_v1`，从波浪芯层投影出发进行单/双/三瓦纸板归组。
-它不调用下面的接触缝分段算法，使用说明见 [波浪投影与归组](CORRUGATED_PROJECTION.md)，设计分析见 [算法分析](CORRUGATED_PROJECTION_ANALYSIS.md)。
+`corrugated_wave_projection_strip_v2` 从波浪芯层投影出发进行单瓦、双瓦和三瓦纸板归组。见 [波浪投影与归组](CORRUGATED_PROJECTION.md)。
 
-当前研究版使用 `PaperDetector(recipe="corrugated_side_v2")` 或命令行 `--recipe corrugated_side_v2`。
-迁移基线 `corrugated_side_v1` 和旧 `preset="corrugated"` 仍可用于对照。
-瓦楞纸策略独立管理准备、分段与验证，数值算法保持原行为；旧配置与预设仍兼容。见 [流水线说明](PIPELINES.md)。
-
-瓦楞纸使用 `configs/corrugated.yaml` 或 `PaperDetector(preset="corrugated")`。
-它属于 `regions`，不是第三套算法。`region_material: generic` 使用通用分段流程；
-`region_material: corrugated` 使用瓦楞纸的实测横向缝隙分段。
+接缝分段使用 `PaperDetector(recipe="corrugated_side_v2")` 或命令行 `--recipe corrugated_side_v2`。
+`configs/corrugated.yaml` 和 `PaperDetector(preset="corrugated")` 也调用接缝 v2。旧平铺配置用 `region_material: corrugated` 选择该策略。
+配方调度见 [流水线说明](PIPELINES.md)。
 
 ```powershell
 conda activate pytorch
@@ -52,7 +47,7 @@ v2 增加了舍弃强缝隙的代价，让原始灰度证据可以抵消小幅�
 没有采用直接放宽弱缝候选的实验方案：该方案在过曝纸面上产生了额外误切。
 
 v2 配方新增 `parameters.segmentation`，包含舍弃强缝隙的代价、支持覆盖、亮筋比例及相对凹槽深度条件。
-将 `strong_seam_skip_cost` 设为 0 可用于消融对照；旧平铺配置仍选择 v1，需用新配方显式选择 v2。
+将 `strong_seam_skip_cost` 设为 0 可用于消融对照。旧平铺配置使用 v2 的默认分段参数。
 审计中的 `thickness_postprocess.boundary_selection` 保存每条候选的原始支持、舍弃代价、是否被选中及未选中的强候选。
 
 本轮基线、离线实验、测试和全量结果在 `output/corrugated_body_v2_20261116/`。

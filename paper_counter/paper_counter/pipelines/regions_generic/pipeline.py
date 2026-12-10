@@ -1,6 +1,7 @@
 """Generic region interpretation and validation policy."""
 from ...contracts import PipelineExecution
 from ...shared.preparation import prepare_region_image,bright_core_bounds,attach_region_geometry
+from .preparation import prepare_local_strip
 
 
 class GenericRegionsPipeline:
@@ -8,7 +9,13 @@ class GenericRegionsPipeline:
 
     def run(self,frame,recipe):
         cfg=recipe.to_counter_config()
-        prepared=prepare_region_image(frame.image,cfg,stack_locator=bright_core_bounds)
+        prepared = None
+        if cfg.auto_geometry_enabled:
+            prepared = prepare_local_strip(frame.image, cfg.narrow_width, cfg.geometry_target_spacing,
+                                           auto_quarter_turn=frame.auto_quarter_turn)
+        if prepared is None:
+            prepared = prepare_region_image(frame.image, cfg, stack_locator=bright_core_bounds,
+                                            auto_quarter_turn=frame.auto_quarter_turn)
         result=self.run_prepared(prepared.image,cfg)
         attach_region_geometry(result,prepared,frame.image,cfg)
         return PipelineExecution(result,prepared)

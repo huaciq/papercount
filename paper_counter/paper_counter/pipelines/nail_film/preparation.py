@@ -188,9 +188,9 @@ def locate_film_band(gray):
     return FilmBand(bounds, spacing, centerline, dark_stripes, contrast, support, field_limits)
 
 
-def prepare_film_image(image, target_spacing, smoothing_ratio):
+def prepare_film_image(image, target_spacing, smoothing_ratio, *, auto_quarter_turn=True):
     gray = to_gray(image)
-    axis_turn, axis_info = estimate_quarter_turn(gray)
+    axis_turn, axis_info = estimate_quarter_turn(gray) if auto_quarter_turn else (0, {'enabled': False})
     oriented = image
     input_to_camera = np.eye(3)
     if not axis_turn:

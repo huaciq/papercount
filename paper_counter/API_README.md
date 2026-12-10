@@ -25,7 +25,9 @@ print(result.status, result.warnings)
 data = result.to_dict()  # 可直接 json.dumps(data, ensure_ascii=False)
 ```
 
-原 tracks 默认预设须使纸层沿 y 轴上下排列，横向拍摄图需要 `rotate_ccw=True`，即逆时针旋转 90°。已经按上下排列的图像使用默认值 `False`；自动方向判断和几何变换取决于所选策略，波浪投影配方默认自动旋正并保留原生像素尺度。
+原 tracks 默认预设须使纸层沿 y 轴上下排列。纸边接近竖直时，可以用 `rotate_ccw=True` 将图像逆时针旋转 90°。波浪投影配方默认自动旋正并保留原生像素尺度。
+
+`detect_papers(image, orientation="auto")` 按纸边方向处理输入。`orientation="keep"` 固定为输入方向，`orientation="ccw90"` 固定为逆时针 90°。在结果的 `input_orientation` 中可查看实际转角及方向判据。
 
 ## 批量与内存图像
 
@@ -47,8 +49,8 @@ result2 = detector.detect("另一张.bmp", rotate_ccw=True, output_dir="result/s
 
 ```python
 tracks = PaperDetector(preset="tracks")
-corrugated = PaperDetector(recipe="corrugated_side_v2")  # 当前瓦楞纸研究版；v1 可用于对照
-projection = PaperDetector(recipe="corrugated_wave_projection_v1")  # 独立波浪检测与多瓦归组
+corrugated = PaperDetector(recipe="corrugated_side_v2")
+projection = PaperDetector(recipe="corrugated_wave_projection_strip_v2")
 regions = PaperDetector(preset="regions")
 result = regions.detect("图片.bmp", output_dir="output/regions")
 print(result.count, result.boxes)
@@ -56,6 +58,8 @@ print(result.count, result.boxes)
 preprocessed = PaperDetector(preset="tracks_preprocessed")
 result = preprocessed.detect("图片.bmp", rotate_ccw=True)
 ```
+
+旧预设 `PaperDetector(preset="corrugated")` 也使用接缝分段 v2。
 
 `tracks` 是原默认命令行配置的别名；`tracks_preprocessed` 在 tracks 前端增加横向抑噪和暗缝增强，并保留原图作为 RAW 证据；自定义打开 `auto_geometry_enabled` 后可增加小角度自动旋正；`regions` 使用包内随附的225像素三条带矩形框配置，启用自动几何预处理。
 上文“不自动缩放或判断方向”适用于原 tracks 默认预设；regions 的自动几何行为由其配置决定。

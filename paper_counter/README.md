@@ -1,11 +1,11 @@
 # 纸张计数：区域、轨迹与波浪投影
 
-材料策略现通过统一引擎和配方调度。瓦楞纸当前研究版使用 `--recipe corrugated_side_v2`，`corrugated_side_v1` 保留为迁移基线；
+统一引擎按配方调度材料策略。瓦楞纸接缝分段使用 `--recipe corrugated_side_v2`，旧 `corrugated` 预设也调用这条路线。
 普通区域与原轨迹分别使用 `regions_generic_v1`、`tracks_existing_v1`。
-旧配置、旧预设继续兼容。API、目录和新增策略方式见 [流水线迁移说明](docs/PIPELINES.md)。
+API、目录和新增策略方式见 [流水线说明](docs/PIPELINES.md)。
 两人分支协作、首次克隆及开发环境说明见 [协作指南](docs/COLLABORATION.md)。
 
-新增独立实验路线 `--recipe corrugated_wave_projection_v1`：提取波浪活动带，再将多层瓦楞芯归为整张纸板。
+瓦楞纸波浪投影使用 `--recipe corrugated_wave_projection_strip_v2`。它在自适应窄条带上提取波浪芯层，再归组为整张纸板。
 支持固定单/双/三瓦、未知结构候选归组，以及按目录指定材料结构的批量处理。用法与限制见 [波浪投影说明](docs/CORRUGATED_PROJECTION.md)。
 
 旧平铺配置支持 `tracks` 与 `regions`；新增波浪投影由独立材料配方选择。`legacy`、`narrow` 已移除，传入这些名称会明确报错。
@@ -14,14 +14,33 @@
 | 算法 | 配置 | 用途与输出 |
 | --- | --- | --- |
 | `regions` | `configs/regions.yaml` | 旋正、缩放、约225像素窄区、3条带灰度观测、纸身分段，输出矩形框 |
-| `corrugated`（regions 预设） | `configs/corrugated.yaml` | 瓦楞纸：实测横向缝隙分段、空腔筋检查、背景与外侧残片排除 |
+| `corrugated_side_v2` | `--recipe corrugated_side_v2` 或 `configs/corrugated.yaml` | 实测横向接缝分段、空腔筋检查、背景与外侧残片排除 |
 | `tracks` | `configs/default.yaml` | 多条带梯度观测、轨迹关联、恢复与验证，输出轨迹 |
 | `tracks_preprocessed` | `configs/tracks_preprocessed.yaml` | 在 tracks 前端增加横向抑噪、暗缝增强和终端近重复清理；可选自动旋正 |
-| `corrugated_wave_projection_v1`（配方） | `--recipe corrugated_wave_projection_v1` | 原生分辨率多窗口波浪投影、芯层复核、多瓦纸板归组，输出纸板假设及不确定性 |
+| `corrugated_wave_projection_strip_v2` | `--recipe corrugated_wave_projection_strip_v2` | 原生分辨率窄条带投影、邻条带复核与多瓦归组，输出纸板假设及不确定性 |
 
 命令行默认仍为 **tracks**，没有借清理改变默认检测方案。
 `paper_layers_v4` 及压实/复合层纹是 tracks 的配置与增强模块，不是额外算法。
 `tracks_preprocessed` 是可独立回归的 tracks 变体；它保留原图做 RAW 纸身证据，只把增强图用于梯度候选。
+
+## 桌面测试工具
+
+在 `paper_counter` 目录运行 `./run_gui.ps1` 即可在 `pytorch` 环境中启动。也可直接运行模块。
+
+```powershell
+conda activate pytorch
+python -m paper_counter.gui
+```
+
+可以批量添加或拖入图片和文件夹，选择算法后检测当前图或整个队列。勾选“包含子文件夹”会一并导入下级文件夹里的图片。界面显示原图标注、算法检测图、计数、耗时和诊断。参考张数用于显示偏差。
+
+“导出当前图片”保存一张检测结果图。批量导出会保存检测图、坐标、配方和 CSV/JSON 汇总。排查计数时可在检测前勾选“生成过程图和数据”，再通过批量导出保存这些资料。
+
+“待复核”表示已有计数，需要对照原图核对检测位置和数量。“检测参考分”反映这张图为当前计数提供的依据，界面按满分 100 显示。
+
+方向默认按每张图的纸边纹理自动判断。需要覆盖时，可选择“保持原方向”或“逆时针 90°”。结果状态和导出汇总会记录实际使用的方向。
+
+两种瓦楞纸算法均可选择单瓦或双瓦。波浪瓦楞纸按瓦型归组芯层，框瓦楞纸按实测接缝分段并在输出配方中记录瓦型。用 `python -m pip install '.[gui]'` 安装时可通过 `paper-counter-gui` 启动。
 
 ## 单张图片
 

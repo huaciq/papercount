@@ -35,7 +35,7 @@ def save_compact(result, output: str | Path, config) -> None:
             'active_stack_roi', 'strip_bounds_roi_x', 'gradient_polarity', 'period',
             'median_local_period', 'count', 'detected_peaks', 'repaired_peaks', 'status',
               'warnings', 'confidence', 'count_breakdown', 'evidence_model', 'input_image', 'input_image_sha256',
-            'input_original_shape', 'rotation_ccw_degrees', 'coordinate_mapping_to_original',
+            'input_original_shape', 'rotation_ccw_degrees', 'input_orientation', 'coordinate_mapping_to_original',
             'prediction_provenance', 'ground_truth', 'geometry_preprocessing', 'narrow_detection',
             'pipeline','resolved_recipe')
     data = {key: result.debug_info[key] for key in keys if key in result.debug_info}

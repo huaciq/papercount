@@ -57,7 +57,8 @@ class NailFilmRegionsPipeline:
     def run(self, frame, recipe):
         params = recipe.parameters
         config = recipe.to_counter_config()
-        prepared, crop = prepare_film_image(frame.image, params.target_spacing_px, params.smoothing_spacing_ratio)
+        prepared, crop = prepare_film_image(frame.image, params.target_spacing_px, params.smoothing_spacing_ratio,
+                                            auto_quarter_turn=frame.auto_quarter_turn)
         detector = GenericRegionsPipeline()
         result = detector.run_prepared(prepared.image, config)
         film = prepared.geometry['film_band']
