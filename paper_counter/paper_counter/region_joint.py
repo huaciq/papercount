@@ -5,7 +5,6 @@ The fused profile is auxiliary. Native strip candidates are kept before any
 signal fusion; an uninformative strip is not a negative vote. Peak contours
 describe candidate lobes only, never the final paper thickness.
 """
-from copy import deepcopy
 import numpy as np
 from scipy.ndimage import gaussian_filter1d,median_filter,maximum_filter1d,minimum_filter1d
 from scipy.signal import find_peaks
@@ -17,54 +16,66 @@ def weighted_median(values,weights):
     return float(v[np.searchsorted(np.cumsum(w),.5*np.sum(w))])
 
 
-def observe_strips(aligned,raw,valid,max_period,extract):
+def _observe_strip(strip,aligned,raw,valid,max_period,extract):
+    raw_signal = trim_mean(raw, .1, axis=1).astype(np.float32)
+    bg, high = np.percentile(raw, [2, 95])
+    floor = float(bg) + max(2., .03 * float(high - bg))
+    bands, signal, pitch, strength, _ = extract(aligned, raw, valid, max_period,
+                                                raw_profile=raw_signal,raw_floor=floor)
+    # Preserve the physical gray levels while estimating reliability.
+    local_range=maximum_filter1d(signal,61)-minimum_filter1d(signal,61)
+    noise=1.4826*median_filter(np.abs(signal-gaussian_filter1d(signal,.65)),size=61)
+    raw_range=maximum_filter1d(raw_signal,31)-minimum_filter1d(raw_signal,31)
+    reliability=local_range/np.maximum(local_range+6*noise,1.)
+    reliability*=raw_range/np.maximum(raw_range+2.,1.)
+    reliability*=gaussian_filter1d(valid.mean(axis=1),2.)
+    reliability[raw_range<1.]=0.
+    assessment = dict(strip=strip,period=pitch,acf_score=strength,candidate_count=len(bands))
+    native = [dict(band, strip=strip, native_center=band['center'],
+                   reliability=float(reliability[int(band['center'])]), native_kind='primary')
+              for band in bands]
+    if not bands:
+        return signal, raw_signal, reliability, native, assessment
+    # Search for weak observed peaks between two bands or at an endpoint.
+    h = len(signal)
+    positions=np.array([q['center'] for q in bands])
+    spacing=float(np.median(np.diff(positions))) if len(positions)>2 else 14.
+    weak_peaks,weak_props=find_peaks(gaussian_filter1d(signal,.5),
+        prominence=np.maximum(.7,np.maximum(.8*noise,.035*local_range)),distance=2)
+    indices = np.searchsorted(positions, weak_peaks)
+    left_peaks = positions[np.maximum(0, indices - 1)]
+    right_peaks = positions[np.minimum(len(positions) - 1, indices)]
+    far = np.minimum(abs(weak_peaks - left_peaks), abs(weak_peaks - right_peaks)) > max(2., .32 * spacing)
+    missing = (right_peaks - left_peaks) > 1.5 * spacing
+    endpoint = ((weak_peaks < positions[0]) & (positions[0] - weak_peaks < 1.5 * spacing)
+                | (weak_peaks > positions[-1]) & (weak_peaks - positions[-1] < 1.5 * spacing))
+    use = far & (missing | endpoint)
+    for p,prom in zip(weak_peaks[use],weak_props['prominences'][use]):
+        lo=max(0,int(p-.55*spacing));hi=min(h-1,int(p+.55*spacing))
+        left=lo+int(np.argmin(signal[lo:p+1]));right=p+int(np.argmin(signal[p:hi+1]))
+        if left>=p or right<=p:continue
+        peak_raw=raw[max(0,p-1):min(h,p+2)].max(axis=0)
+        contrast=peak_raw-np.maximum(raw[left],raw[right])
+        observed=(contrast>.7)&(peak_raw>floor)&valid[p]
+        coverage=float(np.mean(observed))
+        if coverage<.55:continue
+        native.append(dict(id=f'weak_{strip}_{p}',top=float(left),bottom=float(right),center=float(p),
+            prominence=float(prom),coverage=coverage,score=float(coverage*np.log1p(prom/max(1.,noise[p]))),
+            scale=.5,strip=strip,native_center=float(p),reliability=float(reliability[p]),native_kind='weak'))
+    return signal, raw_signal, reliability, native, assessment
+
+
+def observe_strips(aligned,raw,valid,max_period,extract,*,executor=None):
     """Extract per-strip candidates first, then form ordered common observations."""
-    h,w=aligned.shape;edges=np.linspace(0,w,4,dtype=int)
-    signals=[];raw_signals=[];weights=[];native=[];bounds=[];assessments=[]
-    for strip,(a,b) in enumerate(zip(edges[:-1],edges[1:])):
-        bands,signal,pitch,strength,_=extract(aligned[:,a:b],raw[:,a:b],valid[:,a:b],max_period)
-        # Gray DC is preserved. Reliability normalizes the contribution, not
-        # the physical gray levels needed to distinguish paper from background.
-        raw_signal=trim_mean(raw[:,a:b],.1,axis=1).astype(np.float32)
-        local_range=maximum_filter1d(signal,61)-minimum_filter1d(signal,61)
-        noise=1.4826*median_filter(np.abs(signal-gaussian_filter1d(signal,.65)),size=61)
-        raw_range=maximum_filter1d(raw_signal,31)-minimum_filter1d(raw_signal,31)
-        reliability=local_range/np.maximum(local_range+6*noise,1.)
-        reliability*=raw_range/np.maximum(raw_range+2.,1.)
-        reliability*=gaussian_filter1d(valid[:,a:b].mean(axis=1),2.)
-        reliability[raw_range<1.]=0.
-        signals.append(signal);raw_signals.append(raw_signal);weights.append(reliability)
-        bounds.append([int(a),int(b)])
-        assessments.append(dict(strip=strip,period=pitch,acf_score=strength,candidate_count=len(bands)))
-        for band in bands:
-            item=deepcopy(band);item.update(strip=strip,native_center=band['center'],
-                reliability=float(reliability[int(band['center'])]),native_kind='primary')
-            native.append(item)
-        # Weak observations remain candidates before fusion. Search only
-        # actual gray maxima in an observed missing interval or at an end;
-        # this is not periodic interpolation and does not add a grid location.
-        positions=np.array(sorted(q['center'] for q in bands))
-        spacing=float(np.median(np.diff(positions))) if len(positions)>2 else 14.
-        weak_peaks,weak_props=find_peaks(gaussian_filter1d(signal,.5),
-            prominence=np.maximum(.7,np.maximum(.8*noise,.035*local_range)),distance=2)
-        bg=float(np.percentile(raw[:,a:b],2));floor=bg+max(2.,.03*float(np.percentile(raw[:,a:b],95)-bg))
-        for p,prom in zip(weak_peaks,weak_props['prominences']):
-            if not len(positions) or np.min(np.abs(positions-p))<=max(2.,.32*spacing):continue
-            before=positions[positions<p];after=positions[positions>p]
-            missing=(len(before) and len(after) and after[0]-before[-1]>1.5*spacing)
-            endpoint=(p<positions[0] and positions[0]-p<1.5*spacing) or (p>positions[-1] and p-positions[-1]<1.5*spacing)
-            if not (missing or endpoint):continue
-            lo=max(0,int(p-.55*spacing));hi=min(h-1,int(p+.55*spacing))
-            left=lo+int(np.argmin(signal[lo:p+1]));right=p+int(np.argmin(signal[p:hi+1]))
-            if left>=p or right<=p:continue
-            peak_raw=raw[max(0,p-1):min(h,p+2),a:b].max(axis=0)
-            contrast=peak_raw-np.maximum(raw[left,a:b],raw[right,a:b])
-            observed=(contrast>.7)&(peak_raw>floor)&valid[p,a:b]
-            coverage=float(np.mean(observed))
-            if coverage<.55:continue
-            native.append(dict(id=f'weak_{strip}_{p}',top=float(left),bottom=float(right),center=float(p),
-                prominence=float(prom),coverage=coverage,score=float(coverage*np.log1p(prom/max(1.,noise[p]))),
-                scale=.5,strip=strip,native_center=float(p),reliability=float(reliability[p]),native_kind='weak'))
+    edges = np.linspace(0, aligned.shape[1], 4, dtype=int).tolist()
+    bounds = [[a, b] for a, b in zip(edges, edges[1:])]
+    def assess(strip):
+        a, b = bounds[strip]
+        return _observe_strip(strip, aligned[:,a:b], raw[:,a:b], valid[:,a:b], max_period, extract)
+    measured = map(assess, range(3)) if executor is None else executor.map(assess, range(3))
+    signals, raw_signals, weights, observations, assessments = zip(*measured)
+    assessments = list(assessments)
+    native = [item for strip in observations for item in strip]
     signals=np.asarray(signals);raw_signals=np.asarray(raw_signals);weights=np.asarray(weights)
     total=weights.sum(axis=0)
     normalized_weights=weights/np.maximum(total,1e-9)
@@ -81,15 +92,27 @@ def observe_strips(aligned,raw,valid,max_period,extract):
     # alignment. Match within that sub-half-cycle uncertainty; never shift a
     # whole strip by a periodic lag just to make its maxima coincide.
     gate=max(1.5,min(5.5,.32*typical))
-    groups=[]
+    groups = []
+    by_row = {}
     for n in sorted(native,key=lambda q:(-q['score']*max(q['reliability'],.1),q['center'])):
-        nearby=[g for g in groups if abs(g['center']-n['center'])<=gate and all(o['strip']!=n['strip'] for o in g['observations'])]
+        bucket = int(n['center'] // gate)
+        nearby = [i for row in (bucket - 1, bucket, bucket + 1) for i in by_row.get(row, ())
+                  if abs(groups[i]['center'] - n['center']) <= gate
+                  and all(o['strip'] != n['strip'] for o in groups[i]['observations'])]
         if nearby:
-            group=min(nearby,key=lambda g:abs(g['center']-n['center']))
+            index = min(nearby, key=lambda i: (abs(groups[i]['center'] - n['center']), i))
+            group = groups[index]
+            previous = int(group['center'] // gate)
             group['observations'].append(n)
             group['center']=weighted_median([o['center'] for o in group['observations']],
                 [max(.1,o['reliability'])*o['score'] for o in group['observations']])
-        else:groups.append(dict(center=n['center'],observations=[n]))
+            current = int(group['center'] // gate)
+            if current != previous:
+                by_row[previous].remove(index)
+                by_row.setdefault(current, []).append(index)
+        else:
+            by_row.setdefault(bucket, []).append(len(groups))
+            groups.append(dict(center=n['center'], observations=[n]))
     # A second native observation in a strip may be the same blurred maximum.
     # Merge only when *all* native center positions stay within the small gate.
     groups.sort(key=lambda g:g['center']);merged=[]
@@ -133,46 +156,54 @@ def select_units(candidates,bands):
     centers=np.array([(bands[c['band_ids'][0]]['center']+bands[c['band_ids'][-1]]['center'])/2 for c in ordered])
     # Adjacent double-lobe alternatives interleave. Estimate the unit spacing
     # from noncompeting pairs rather than mistaking their half-phase for a sheet.
+    first_bands = np.array([min(c['band_ids']) for c in ordered])
+    last_bands = np.array([max(c['band_ids']) for c in ordered])
     gaps=[]
-    for i,c in enumerate(ordered[:-1]):
-        nxt=next((j for j in range(i+1,len(ordered)) if min(ordered[j]['band_ids'])>max(c['band_ids'])),None)
+    for i,last in enumerate(last_bands[:-1]):
+        nxt=next((j for j in range(i+1,len(ordered)) if first_bands[j]>last),None)
         if nxt is not None:gaps.append(centers[nxt]-centers[i])
     positive=np.asarray([v for v in gaps if v>2.])
     typical=float(np.median(positive)) if len(positive) else None
     scale=max(.5,float(np.median([c['score'] for c in ordered])))
-    values=[];paths=[]
-    for i,c in enumerate(ordered):
-        best=c['score'];path=[i]
-        for j in range(i):
-            if max(ordered[j]['band_ids'])>=min(c['band_ids']):continue
-            ratio=(centers[i]-centers[j])/typical if typical else 1.
-            # Dense competing fragments are penalized, not physically valid
-            # long gaps. No count is produced to fill an empty interval.
-            penalty=.8*scale*max(0.,(.75-ratio)/.25)**2
-            score=values[j]+c['score']-penalty
-            if score>best:best=score;path=paths[j]+[i]
-        values.append(best);paths.append(path)
-    selected=[ordered[i] for i in paths[int(np.argmax(values))]]
+    values = np.array([c['score'] for c in ordered], dtype=float)
+    parents = np.full(len(ordered), -1, dtype=int)
+    for i, first in enumerate(first_bands):
+        prior = np.flatnonzero(last_bands[:i] < first)
+        if not len(prior):
+            continue
+        ratio = (centers[i] - centers[prior]) / typical if typical else 1.
+        # Penalize dense competing fragments and leave long gaps free.
+        penalty = .8 * scale * np.square(np.maximum(0., (.75 - ratio) / .25))
+        scores = values[prior] + values[i] - penalty
+        best = int(np.argmax(scores))
+        if scores[best] > values[i]:
+            values[i], parents[i] = scores[best], prior[best]
+    selected = []
+    index = int(np.argmax(values))
+    while index >= 0:
+        selected.append(ordered[index])
+        index = parents[index]
+    selected.reverse()
     return selected,dict(typical_spacing=typical,spacing_source='ordered_noncompeting_complete_units',
         thickness_prior='soft_not_a_period_grid',excluded=[c['id'] for c in ordered if c not in selected])
 
 
-def _interface(left,right,bands,observation):
-    signals=observation['signals'];raws=observation['raw_signals'];weights=observation['weights']
+def _interface(left,right,bands,observation,signals,dark_thresholds):
+    raws=observation['raw_signals'];weights=observation['weights']
     a=int(round(bands[max(left['band_ids'])]['center']));b=int(round(bands[min(right['band_ids'])]['center']))
     if b<=a+1:return [dict(bottom=float(a+.5),top=float(a+.5),score=0.,evidence=[])]
     proposals=[]
-    for strip in range(3):
-        signal=gaussian_filter1d(signals[strip],.5);raw=raws[strip]
+    qualities = np.mean(weights[:, a:b+1], axis=1)
+    for strip,signal in enumerate(signals):
         minima,_=find_peaks(-signal[a+1:b])
         minima=minima+a+1
         if not len(minima):minima=np.array([a+1+np.argmin(signal[a+1:b])])
+        local_range=max(float(np.ptp(signal[a:b+1])),1.)
+        quality=float(qualities[strip])
         for y in minima:
             depth=min(signal[a],signal[b])-signal[y]
-            local_range=max(float(np.ptp(signal[a:b+1])),1.)
-            quality=float(np.mean(weights[strip,a:b+1]))
             if depth<=.5 or quality<=.01:continue
-            proposals.append(dict(y=int(y),strip=strip,score=float(quality*np.clip(depth/local_range,0,1))))
+            proposals.append(dict(y=int(y),strip=strip,score=float(quality*min(depth/local_range,1.))))
     if not proposals:
         # Existing bodies still need a geometric separator, but lack of image
         # evidence is explicit and carries no claim of a measured boundary.
@@ -191,10 +222,9 @@ def _interface(left,right,bands,observation):
         # A truly dark contiguous background run is left empty. It is not
         # divided into paper rectangles merely to make their heights uniform.
         gaps=[]
-        for strip in range(3):
-            raw=raws[strip];background=float(np.percentile(raw,2))
-            cutoff=background+max(1.5,.02*(float(np.percentile(raw,95))-background))
-            quality=float(np.mean(weights[strip,a:b+1]))
+        for strip, raw in enumerate(raws):
+            cutoff=float(dark_thresholds[strip])
+            quality=float(qualities[strip])
             if quality<=.03 or min(float(raw[a]),float(raw[b]))<=cutoff:continue
             pos=int(round(y))
             if raw[pos]>cutoff:continue
@@ -231,7 +261,11 @@ def joint_boundaries(units,bands,observation):
             estimates.append(float(current if upper else current+1))
         return float(np.median(estimates)) if estimates else float(unit['top'] if upper else unit['bottom'])
     first=outer(units[0],True);last=outer(units[-1],False)
-    choices=[_interface(left,right,bands,observation) for left,right in zip(units,units[1:])]
+    smooth_signals = gaussian_filter1d(observation['signals'], .5, axis=1)
+    background, highlight = np.percentile(signals, [2, 95], axis=1)
+    dark_thresholds = background + np.maximum(1.5, .02 * (highlight - background))
+    choices=[_interface(left,right,bands,observation,smooth_signals,dark_thresholds)
+             for left,right in zip(units,units[1:])]
     initial=[c[0] for c in choices]
     initial_tops=[first]+[c['top'] for c in initial]
     initial_bottoms=[c['bottom'] for c in initial]+[last]

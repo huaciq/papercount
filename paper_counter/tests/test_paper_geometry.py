@@ -2,7 +2,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 import pytest
-from paper_counter.paper_geometry import estimate_angle, measure_spacing, prepare_geometry
+from paper_counter.paper_geometry import estimate_angle, measure_spacing, measure_spacings, prepare_geometry
 from paper_counter.coordinates import detection_to_original,original_to_detection
 from paper_counter.config import CounterConfig
 
@@ -41,6 +41,34 @@ def test_blank_input_does_not_invent_angle_or_scale():
     prepared,info = prepare_geometry(image)
     assert prepared is image and not info['applied']
     assert detection_to_original(30,40,0,200,100,info)==(30,40)
+
+
+def test_batched_spacing_keeps_independent_profiles():
+    y = np.arange(210, dtype=float)[:, None]
+    periodic = [np.broadcast_to(120 + 100 * np.cos(2 * np.pi * y / p), (210, 64))
+                for p in (5, 8, 12)]
+    strips = np.stack([periodic[0], np.zeros((210, 64)), *periodic[1:]]).astype(np.uint8)
+    measured = measure_spacings(strips)
+    assert [spacing for spacing, _ in measured] == [5, None, 8, 12]
+    assert measured == [measure_spacing(strip) for strip in strips]
+
+
+def test_sparse_strip_preview_keeps_full_preview_selection(monkeypatch):
+    from paper_counter import paper_geometry
+
+    y, x = np.mgrid[:450, :610]
+    texture = 115 + 65 * np.cos(2 * np.pi * (y - .04*x)/9) + 35*np.cos(x/13 + np.sin(y/80))
+    image = texture.astype(np.uint8)
+
+    def fixed_angle(gray, bounded):
+        return 2.3, {'reliable': True}
+
+    monkeypatch.setattr(paper_geometry, 'estimate_angle', fixed_angle)
+    full, full_info = prepare_geometry(image, center_width=225)
+    sparse, sparse_info = prepare_geometry(image, center_width=225, angle_estimator=fixed_angle)
+    assert full_info['center_window']['x1'] == sparse_info['center_window']['x1']
+    assert np.array_equal(full, sparse)
+    assert full_info['detection_to_input'] == sparse_info['detection_to_input']
 
 
 def test_guarded_center_is_sampled_once_with_exact_affine_mapping():

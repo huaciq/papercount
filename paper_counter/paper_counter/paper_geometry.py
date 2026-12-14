@@ -133,33 +133,58 @@ def measure_spacing(gray):
     This deliberately searches below the detector's 5 px period floor. It is
     a sampling estimate, not a decision about paper identity or multiplicity.
     """
-    h,w = gray.shape
-    periods, strengths = [], []
-    for fraction in np.linspace(.15,.85,11):
-        x = int((w-1)*fraction)
-        signal = np.median(gray[:,max(0,x-2):min(w,x+3)].astype(np.float32),axis=1)
-        signal -= gaussian_filter1d(signal,max(4.,h/120))
-        energy = float(signal@signal)
-        if energy <= 1e-6: continue
-        length = min(100,h//5)
-        size = 1 << (2*h-1).bit_length()
-        spectrum = np.fft.rfft(signal,size)
-        acf = np.fft.irfft(spectrum*np.conj(spectrum),size)[:length+1]/energy
-        peaks,_ = find_peaks(acf,prominence=.06)
-        peaks = peaks[(peaks>=2)&(acf[peaks]>=.12)]
-        if not len(peaks): continue
-        best = float(np.max(acf[peaks]))
-        # Prefer a visible short repetition over its stronger double-period.
-        # This sets sampling only; it never inserts a counted line.
-        chosen = int(peaks[acf[peaks]>=.25*best][0])
-        periods.append(chosen); strengths.append(float(acf[chosen]))
-    if len(periods)<5:
-        return None, {'reliable':False,'view_periods':periods}
-    period = weighted_median(periods,strengths)
-    agreement = sum(abs(p-period)<=max(1.,.2*period) for p in periods)
-    reliable = agreement>=max(5,int(np.ceil(.6*len(periods))))
-    return (period if reliable else None), {'reliable':bool(reliable),'view_periods':periods,
-        'agreeing_views':agreement,'measured_spacing_px':period}
+    return measure_spacings(gray[None])[0]
+
+
+def measure_spacings(strips):
+    """Measure equally sized gray strips in one batch of column profiles."""
+    count, h, w = strips.shape
+    stations = ((w - 1) * np.linspace(.15, .85, 11)).astype(int)
+    if stations[0] >= 2 and stations[-1] + 2 < w:
+        columns = stations[:, None] + np.arange(-2, 3)
+        profiles = np.median(strips[:, :, columns].astype(np.float32), axis=-1, overwrite_input=True)
+        signals = np.ascontiguousarray(profiles.swapaxes(1, 2)).reshape(-1, h)
+    else:
+        profiles = [np.median(strips[:, :, max(0, x-2):min(w, x+3)].astype(np.float32), axis=2)
+                    for x in stations]
+        signals = np.stack(profiles, axis=1).reshape(-1, h)
+    signals -= gaussian_filter1d(signals, max(4., h / 120), axis=1)
+    length = min(100, h // 5)
+    size = 1 << (2 * h - 1).bit_length()
+    spectrum = np.fft.rfft(signals, size, axis=1)
+    correlations = np.fft.irfft(spectrum * np.conj(spectrum), size, axis=1)[:, :length+1]
+    energy = np.array([float(signal @ signal) for signal in signals])
+    acf = np.divide(correlations, energy[:, None], out=np.zeros_like(correlations),
+                    where=energy[:, None] > 1e-6)
+    # A sentinel higher than any normalized correlation preserves each
+    # profile's endpoints and prevents prominence from crossing to a neighbor.
+    padded = np.pad(acf, ((0, 0), (1, 1)), constant_values=np.inf)
+    positions, _ = find_peaks(padded.ravel(), height=(.12, 2.), prominence=.06)
+    views, lags = np.divmod(positions, padded.shape[1])
+    valid = lags >= 3
+    views, lags = views[valid], lags[valid] - 1
+    heights = acf[views, lags]
+    strongest = np.zeros(len(signals))
+    np.maximum.at(strongest, views, heights)
+    # Prefer the first supported repetition over a stronger harmonic.
+    supported = heights >= .25 * strongest[views]
+    chosen = np.full(len(signals), length + 1)
+    np.minimum.at(chosen, views[supported], lags[supported])
+    strengths = acf[np.arange(len(signals)), np.minimum(chosen, length)]
+
+    output = []
+    for lags, weights in zip(chosen.reshape(count, -1), strengths.reshape(count, -1)):
+        valid = lags <= length
+        periods = lags[valid].tolist()
+        if len(periods) < 5:
+            output.append((None, {'reliable': False, 'view_periods': periods}))
+            continue
+        period = weighted_median(periods, weights[valid])
+        agreement = sum(abs(p-period) <= max(1., .2 * period) for p in periods)
+        reliable = agreement >= max(5, int(np.ceil(.6 * len(periods))))
+        output.append((period if reliable else None, {'reliable': reliable, 'view_periods': periods,
+                       'agreeing_views': agreement, 'measured_spacing_px': period}))
+    return output
 
 
 def estimate_quarter_turn(gray):
@@ -185,7 +210,7 @@ def estimate_quarter_turn(gray):
 
 
 def prepare_geometry(image, target_spacing=14., bounded_angle_analysis=False, auto_quarter_turn=False,
-                     center_width=None, preserve_extent=False, stack_locator=None):
+                     center_width=None, preserve_extent=False, stack_locator=None, *, angle_estimator=None):
     from .preprocessing import to_gray
     gray = to_gray(image)
     input_shape=list(image.shape)
@@ -208,17 +233,24 @@ def prepare_geometry(image, target_spacing=14., bounded_angle_analysis=False, au
     # the full image footprint.  The later active-stack ROI can then discard
     # background after rotation without clipping real outer sheets here.
     analysis_bounds = (x1, y1, x2, y2)
-    angle, angle_info = estimate_angle(gray[y1:y2,x1:x2],bounded_angle_analysis)
-    angle_info['bounded_analysis']=bounded_angle_analysis
-    if center_width is not None:
+    estimate = estimate_angle if angle_estimator is None else angle_estimator
+    if center_width is None:
+        angle, angle_info = estimate(gray[y1:y2,x1:x2], bounded_angle_analysis)
+        angle_info['bounded_analysis'] = bounded_angle_analysis
+    else:
         # Estimate the direction where detection will actually sample. A wider
         # analysis guard keeps tilted long sheets visible; it is not rendered.
         middle=(x1+x2)//2
         guard=min(x2-x1,max(2*center_width,int((y2-y1)*np.tan(np.deg2rad(4)))+center_width))
         left=max(x1,middle-guard//2);right=min(x2,left+guard)
-        local_angle,local_info=estimate_angle(gray[y1:y2,left:right],True)
-        angle_info=dict(global_estimate=angle_info,center_estimate=local_info,
-            analysis_xyxy=[left,y1,right,y2],reliable=local_info['reliable'] or angle_info['reliable'],
+        local_angle,local_info=estimate(gray[y1:y2,left:right],True)
+        if angle_estimator is not None and local_info['reliable']:
+            global_info = {'skipped': 'reliable_center_estimate', 'reliable': False}
+        else:
+            angle, global_info = estimate(gray[y1:y2,x1:x2], bounded_angle_analysis)
+            global_info['bounded_analysis'] = bounded_angle_analysis
+        angle_info=dict(global_estimate=global_info,center_estimate=local_info,
+            analysis_xyxy=[left,y1,right,y2],reliable=local_info['reliable'] or global_info['reliable'],
             selected_source='center_guard' if local_info['reliable'] else 'global_fallback')
         if local_info['reliable']:angle=local_angle
     if abs(angle)<.25:
@@ -230,7 +262,8 @@ def prepare_geometry(image, target_spacing=14., bounded_angle_analysis=False, au
         px,py = max(12,round((x2-x1)*.025)), max(12,round((y2-y1)*.04))
         x1,y1,x2,y2 = max(0,x1-px),max(0,y1-py),min(w,x2+px),min(h,y2+py)
     rotation, (rw,rh) = rotation_matrix(x2-x1,y2-y1,angle)
-    rotated = cv2.warpAffine(gray[y1:y2,x1:x2],rotation[:2],(rw,rh),flags=cv2.INTER_LINEAR)
+    gray_crop = gray[y1:y2, x1:x2]
+    rotated = cv2.warpAffine(gray_crop, rotation[:2], (rw, rh), flags=cv2.INTER_LINEAR) if angle else gray_crop
     spacing, spacing_info = measure_spacing(rotated)
     # Upsampling changes numerical sampling, not the optical information.
     scale = min(4., max(1.,target_spacing/spacing)) if spacing else 1.
@@ -243,25 +276,36 @@ def prepare_geometry(image, target_spacing=14., bounded_angle_analysis=False, au
     crop = np.array([[1.,0,-x1],[0,1.,-y1],[0,0,1.]])
     local_forward = resize @ rotation @ crop
 
-    # First, create full prepared image without center crop
-    forward_temp = local_forward @ coarse
-    prepared_full = cv2.warpAffine(image,local_forward[:2],(ow,oh),flags=cv2.INTER_CUBIC,
-                                   borderMode=cv2.BORDER_CONSTANT,borderValue=0)
-
     center_info=None
     if center_width is not None:
-        # Apply adaptive strip selection on the prepared image
-        from .adaptive_strip_selection import find_best_horizontal_strip
-        from .preprocessing import to_gray
+        from .adaptive_strip_selection import find_best_horizontal_strip, strip_sample_rows
 
-        gray_prepared = to_gray(prepared_full) if len(prepared_full.shape) == 3 else prepared_full
+        sampled_rows = None
+        if angle_estimator is not None and oh >= 50:
+            # Strip ranking reads only these rows. Sample them with the same
+            # inverse affine used to prepare a full preview.
+            sampled_rows = strip_sample_rows(oh)
+            inverse = cv2.invertAffineTransform(local_forward[:2])
+            rows = []
+            for y in sampled_rows:
+                row_transform = inverse.copy()
+                row_transform[:, 2] += inverse[:, 1] * y
+                rows.append(cv2.warpAffine(image, row_transform, (ow, 1),
+                                           flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP))
+            preview = np.concatenate(rows, axis=0)
+        else:
+            preview = cv2.warpAffine(image, local_forward[:2], (ow, oh), flags=cv2.INTER_CUBIC)
+        if preview.ndim == 3 and preview.shape[2] == 4:
+            preview[:, :, 3] = np.iinfo(preview.dtype).max
+        gray_prepared = to_gray(preview)
 
         try:
             # Find most horizontal strip
             (x_start, x_end), analysis = find_best_horizontal_strip(
                 gray_prepared,
                 strip_width=int(center_width),
-                sample_count=8
+                sample_count=8,
+                sampled_rows=sampled_rows
             )
 
             center_info=dict(
@@ -277,8 +321,6 @@ def prepare_geometry(image, target_spacing=14., bounded_angle_analysis=False, au
                 }
             )
 
-            # Crop the prepared image
-            prepared = prepared_full[:, x_start:x_end].copy()
             actual = x_end - x_start
             left = x_start
 
@@ -302,18 +344,13 @@ def prepare_geometry(image, target_spacing=14., bounded_angle_analysis=False, au
                     'traceback': traceback.format_exc()
                 }
             )
-            prepared = prepared_full[:, left:left+actual].copy()
-
         # Update forward transform to include the horizontal crop
         local_forward=np.array([[1.,0.,-left],[0.,1.,0.],[0.,0.,1.]])@local_forward
         ow=actual
-        # Use the full prepared image only to select the analysis window.
-        # Sample the detector image directly with its final composed affine;
-        # a cropped preview can differ at interpolation/border rounding.
-        prepared=cv2.warpAffine(image,local_forward[:2],(ow,oh),flags=cv2.INTER_CUBIC,
-                                borderMode=cv2.BORDER_CONSTANT,borderValue=0)
-    else:
-        prepared = prepared_full
+    # Sample the detector image directly with its final composed affine.
+    prepared = cv2.warpAffine(image, local_forward[:2], (ow, oh), flags=cv2.INTER_CUBIC)
+    if prepared.ndim == 3 and prepared.shape[2] == 4:
+        prepared[:, :, 3] = np.iinfo(prepared.dtype).max
 
     forward=local_forward @ coarse
     info={'enabled':True,'applied':True,'input_shape':input_shape,

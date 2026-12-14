@@ -10,6 +10,10 @@ import cv2
 from typing import Tuple, Optional
 
 
+def strip_sample_rows(height: int, sample_rows: int = 20) -> np.ndarray:
+    return np.linspace(height // 4, 3 * height // 4, min(sample_rows, height // 2), dtype=int)
+
+
 def estimate_strip_horizontality(strip: np.ndarray, sample_rows: int = 20) -> dict:
     """Estimate how horizontal the paper edges are in a strip.
 
@@ -24,17 +28,31 @@ def estimate_strip_horizontality(strip: np.ndarray, sample_rows: int = 20) -> di
 
     if h < 50 or w < 50:
         return {'tilt_score': float('inf'), 'valid': False}
+    rows = strip_sample_rows(h, sample_rows)
+    metrics = _peak_horizontality(strip[rows], rows)
+    if not metrics['valid']:
+        return metrics
 
-    # Method 1: Track peaks across rows and measure slope
+    # Hough validation is diagnostic and does not take part in strip ranking.
+    edges = cv2.Canny((strip * 255 / strip.max()).astype(np.uint8), 50, 150)
+    lines = cv2.HoughLines(edges, 1, np.pi / 180, threshold=min(50, h // 4))
+    if lines is not None:
+        angles = np.degrees(lines[:10, 0, 1].astype(float) - np.pi / 2)
+        angles = np.abs(angles[np.abs(angles) < 45])
+        if len(angles):
+            metrics['hough_tilt'] = float(np.median(angles))
+    return metrics
+
+
+def _peak_horizontality(samples: np.ndarray, row_indices: np.ndarray) -> dict:
+    w = samples.shape[1]
+    if w < 50:
+        return {'tilt_score': float('inf'), 'valid': False}
     from scipy.ndimage import gaussian_filter1d
     from scipy.signal import find_peaks
 
-    # Sample rows uniformly
-    row_indices = np.linspace(h // 4, 3 * h // 4, min(sample_rows, h // 2), dtype=int)
-
     peak_positions = []
-    for row_idx in row_indices:
-        row = strip[row_idx, :]
+    for row_idx, row in zip(row_indices, samples):
         smoothed = gaussian_filter1d(row.astype(float), sigma=2.0)
 
         # Find peaks (bright paper regions)
@@ -67,44 +85,32 @@ def estimate_strip_horizontality(strip: np.ndarray, sample_rows: int = 20) -> di
     # Tilt score: combine absolute tilt and RMSE
     tilt_score = abs(tilt_angle) + rmse / w * 100
 
-    # Method 2: Hough transform on edges (for validation)
-    edges = cv2.Canny((strip * 255 / strip.max()).astype(np.uint8), 50, 150)
-    lines = cv2.HoughLines(edges, 1, np.pi / 180, threshold=min(50, h // 4))
-
-    hough_angles = []
-    if lines is not None:
-        for line in lines[:10]:  # Check top 10 lines
-            rho, theta = line[0]
-            angle = np.degrees(theta - np.pi / 2)  # Convert to tilt from horizontal
-            if -45 < angle < 45:  # Only near-horizontal lines
-                hough_angles.append(abs(angle))
-
-    hough_tilt = np.median(hough_angles) if hough_angles else None
-
     return {
         'tilt_score': float(tilt_score),
         'tilt_angle': float(tilt_angle),
         'peak_rmse': float(rmse),
         'peak_count': len(peak_positions),
-        'hough_tilt': float(hough_tilt) if hough_tilt is not None else None,
+        'hough_tilt': None,
         'valid': True
     }
 
 
 def find_best_horizontal_strip(image: np.ndarray,
                               strip_width: int = 225,
-                              sample_count: int = 8) -> Tuple[Tuple[int, int], dict]:
+                              sample_count: int = 8, *,
+                              sampled_rows: np.ndarray | None = None) -> Tuple[Tuple[int, int], dict]:
     """Find the most horizontal strip in the image.
 
     Args:
-        image: Grayscale image (h, w)
+        image: Full grayscale image or the rows of a sparse preview
         strip_width: Desired strip width
         sample_count: Number of positions to sample
+        sampled_rows: Row positions when supplied a sparse preview
 
     Returns:
         ((x_start, x_end), analysis_dict)
     """
-    h, w = image.shape
+    w = image.shape[1]
 
     if w < strip_width:
         # Image too narrow, use full width
@@ -128,7 +134,8 @@ def find_best_horizontal_strip(image: np.ndarray,
         strip = image[:, x_start:x_end]
 
         # Estimate horizontality
-        metrics = estimate_strip_horizontality(strip)
+        metrics = (estimate_strip_horizontality(strip) if sampled_rows is None
+                   else _peak_horizontality(strip, sampled_rows))
 
         if metrics['valid']:
             candidates.append({

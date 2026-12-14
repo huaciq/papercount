@@ -20,6 +20,10 @@ def save_compact(result, output: str | Path, config) -> None:
     """Export the actual final tracks and coordinate mapping without repeated arrays."""
     from .exports import save_recipe_metadata
     save_recipe_metadata(result,output)
+    if result.debug_info.get('algorithm') == 'nail_films':
+        from .film_output import save_films
+        save_films(result, output, config)
+        return
     if result.debug_info.get('algorithm')=='corrugated_wave_projection':
         from .pipelines.corrugated_projection.output import save_projection
         return save_projection(result,output,config,full=False)

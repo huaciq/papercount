@@ -1,0 +1,12 @@
+# 美甲薄膜计数：侧面拍摄的叠放薄膜（每层薄膜贴有甲片）。
+# 只用一条事实：没有甲片和反光的地方，薄膜是暗底上的细亮线。自动找干净区、自动判方向。
+algorithm: films
+auto_geometry_enabled: false
+roi: null
+film_orientation: auto
+film_min_pitch: 25.0
+film_max_pitch: 150.0
+film_paths: 7
+film_trust: 0.6
+film_irregular_ok: 0.75
+display_max_width: 1600

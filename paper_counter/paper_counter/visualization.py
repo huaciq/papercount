@@ -44,15 +44,25 @@ def save_overlay(result: PaperCountResult, directory: Path, config: CounterConfi
     offset = result.debug_info["roi"]["y1"]
     scale_y = canvas.shape[0] / roi.shape[0]
     if result.debug_info.get('algorithm')=='narrow_regions':
+        from .region_output import region_outlines
+
+        outlines = region_outlines(result)
         scale_x=canvas.shape[1]/roi.shape[1]
-        for box in result.region_boxes:
+        for index, box in enumerate(result.region_boxes):
             x1,y1,x2,y2=box['detection_xyxy']
             color=(0,255,0) if box['number']%2 else (255,200,0)
             if box.get('thickness_inferred'):color=(0,180,255)
             a=(int(round(x1*scale_x)),max(0,int(round(y1*scale_y))))
             b=(min(canvas.shape[1]-1,int(round(x2*scale_x))-1),min(canvas.shape[0]-1,int(round(y2*scale_y))-1))
-            cv2.rectangle(canvas,a,b,color,1)
-            cv2.putText(canvas,str(box['number']),(3,min(canvas.shape[0]-2,a[1]+10)),cv2.FONT_HERSHEY_SIMPLEX,.3,color,1)
+            if outlines is None:
+                cv2.rectangle(canvas,a,b,color,1)
+                label_y = a[1]
+            else:
+                vertices = np.rint(outlines[index] * [scale_x, scale_y] - .5).astype(np.int32)
+                vertices[:, 0] = np.clip(vertices[:, 0], 0, canvas.shape[1]-1)
+                cv2.polylines(canvas, [vertices], True, color, 1)
+                label_y = max(0, vertices[0, 1])
+            cv2.putText(canvas,str(box['number']),(3,min(canvas.shape[0]-2,label_y+10)),cv2.FONT_HERSHEY_SIMPLEX,.3,color,1)
     elif result.debug_info.get("algorithm") == "multi_strip_tracks":
         strips = result.debug_info["strip_bounds_roi_x"]
         scale_x = canvas.shape[1] / roi.shape[1]
@@ -100,6 +110,9 @@ def save_overlay(result: PaperCountResult, directory: Path, config: CounterConfi
         lines=[f'Complete units: {result.count} | {roi.shape[1]}px',
                f"Unit: {result.debug_info['region_detection']['structure']}",
                'Left: boxes | Right: mirrored original', 'Orange: thickness inferred']
+        if result.debug_info['region_detection'].get('overexposed'):
+            lines = ['Overexposed | No valid count', 'Paper boundaries are missing',
+                     'Reduce exposure and recapture', 'Discard this frame']
     for i, line in enumerate(lines):
         cv2.putText(header, line, (10, 23 + i * 27), cv2.FONT_HERSHEY_SIMPLEX, 0.36 if narrow else 0.48, (235, 235, 235), 1, cv2.LINE_AA)
     body = np.full((canvas.shape[0], header.shape[1], 3), 28, dtype=np.uint8)
@@ -121,6 +134,10 @@ def save_overlay(result: PaperCountResult, directory: Path, config: CounterConfi
 def save_debug(result: PaperCountResult, output: str | Path, config: CounterConfig) -> None:
     from .exports import save_recipe_metadata
     save_recipe_metadata(result,output)
+    if result.debug_info.get('algorithm') == 'nail_films':
+        from .film_output import save_films
+        save_films(result, output, config, full=True)
+        return
     if result.debug_info.get('algorithm')=='corrugated_wave_projection':
         from .pipelines.corrugated_projection.output import save_projection
         return save_projection(result,output,config,full=True)

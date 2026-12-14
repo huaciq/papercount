@@ -1,1 +1,1 @@
-"""Film-band preparation for the regions detector."""
+"""Material pipeline for counting nail carrier films."""

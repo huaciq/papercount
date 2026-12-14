@@ -97,6 +97,7 @@ class MainWindow(QtW.QMainWindow):
         self.add_images.setToolTip('添加一张或多张图片（Ctrl+O）')
         self.add_folder = button('添加文件夹', self._open_folder)
         self.add_folder.setShortcut('Ctrl+Shift+O')
+        self.camera_replay = button('相机回放', self._open_replay)
         self.export_button = button('导出结果')
         menu = QtW.QMenu(self.export_button)
         menu.setToolTipsVisible(True)
@@ -110,6 +111,7 @@ class MainWindow(QtW.QMainWindow):
         self.export_button.setMenu(menu)
         row.addWidget(self.add_images)
         row.addWidget(self.add_folder)
+        row.addWidget(self.camera_replay)
         row.addWidget(self.export_button)
         return bar
 
@@ -129,7 +131,10 @@ class MainWindow(QtW.QMainWindow):
         self.algorithm = QtW.QComboBox()
         for recipe_id, name in ALGORITHMS.items():
             self.algorithm.addItem(name, recipe_id)
-        chosen = self.algorithm.findData(self._settings.value('recipe', next(iter(ALGORITHMS))))
+        saved_recipe = self._settings.value('recipe', next(iter(ALGORITHMS)))
+        if saved_recipe == 'nail_film_regions_v1':
+            saved_recipe = 'nail_films_v2'
+        chosen = self.algorithm.findData(saved_recipe)
         self.algorithm.setCurrentIndex(max(0, chosen))
         form.addRow('算法', self.algorithm)
         self.flute = QtW.QComboBox()
@@ -342,6 +347,13 @@ class MainWindow(QtW.QMainWindow):
         if folder:
             self.add_paths([Path(folder)])
 
+    def _open_replay(self):
+        from .replay import ReplayDialog
+
+        dialog = ReplayDialog(self._run_settings(), self.paths, self._start_folder(), self)
+        dialog.exec_()
+        dialog.deleteLater()
+
     def add_paths(self, inputs):
         if self._job is not None:
             return
@@ -469,7 +481,7 @@ class MainWindow(QtW.QMainWindow):
             self.state.setToolTip(STATUS_HELP.get(record.status, ''))
             self.detected_direction.setText(record.direction_label)
             self.diagnostics.setPlainText(diagnostic_text(record))
-            if record.error or record.output_error:
+            if record.error or record.output_error or record.status == 'overexposed':
                 self.diagnostics_toggle.setChecked(True)
         self._update_delta()
         self._render_result_view()
@@ -482,6 +494,8 @@ class MainWindow(QtW.QMainWindow):
         if record is None:
             self.result_view.set_placeholder('正在检测…' if self._current_job_path and
                                              self._current_job_path == self._current_path() else '运行检测后查看结果')
+        elif record.status == 'overexposed':
+            self.result_view.set_placeholder('纸缝过曝无法分辨，请降低曝光后重拍')
         elif record.count is None:
             self.result_view.set_placeholder('检测失败，原因见诊断详情')
         elif processed:
@@ -529,19 +543,15 @@ class MainWindow(QtW.QMainWindow):
         record = self._current_result()
         if record is None or not record.marks:
             return
-        xs, ys = zip(*(point for mark in record.marks for point in mark.points))
-        width, height = max(xs) - min(xs), max(ys) - min(ys)
-        margin = max(12., .14 * max(width, height))
-        area = QtCore.QRectF(min(xs) - margin, min(ys) - margin, width + 2 * margin, height + 2 * margin)
-        self.original.focus_area(area)
+        self.original.focus_marks(record.marks)
         if self.preview_mode.currentIndex() == 0:
-            self.result_view.focus_area(area)
+            self.result_view.focus_marks(record.marks)
 
     def _update_controls(self):
         idle = self._job is None
         current = self._current_path() is not None
-        for widget in (self.add_images, self.add_folder, self.algorithm, self.flute, self.direction, self.full_debug,
-                       self.recursive):
+        for widget in (self.add_images, self.add_folder, self.camera_replay, self.algorithm, self.flute,
+                       self.direction, self.full_debug, self.recursive):
             widget.setEnabled(idle)
         self.remove.setEnabled(idle and current)
         self.clear_queue.setEnabled(idle and bool(self.paths))

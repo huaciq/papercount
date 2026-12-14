@@ -89,7 +89,8 @@ def main() -> int:
         print(f"{name}: {value}")
     if debug.get('count_breakdown'):
         parts=debug['count_breakdown']
-        print(f"纸身证据已确认: {parts['confirmed']}；纸身证据待确认: {parts['uncertain']}；估计总数: {parts['estimated_total']}")
+        label = '薄膜' if debug['algorithm'] == 'nail_films' else '纸身证据'
+        print(f"{label}已确认: {parts['confirmed']}；{label}待确认: {parts['uncertain']}；估计总数: {parts['estimated_total']}")
     if debug.get('compressed_layers',{}).get('counts'):
         weak=debug['compressed_layers']['counts']
         print(f"压实弱层纹：找到 {weak['found']} 条候选，送入终判 {weak['sent_to_terminal']} 条，最终保留 {weak['retained']} 条；局部重评已有轨迹 {weak['existing_rechecked']} 条")

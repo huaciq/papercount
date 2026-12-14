@@ -21,9 +21,12 @@ def shortest_ordered_partition(length, transitions):
     Positive spans make the graph acyclic; backtracking cannot overlap boxes.
     This guarantees the minimum of the supplied energy, not correct identity.
     """
+    return _solve_partition(length, (transitions(end) for end in range(1, length + 1)))
+
+
+def _solve_partition(length, transitions):
     cost=np.full(length+1,np.inf);parent=np.full(length+1,-1,int);cost[0]=0.
-    for end in range(1,length+1):
-        starts,increments=transitions(end)
+    for end,(starts,increments) in enumerate(transitions, 1):
         if not len(starts):continue
         values=cost[starts]+increments
         pick=int(np.argmin(values));cost[end]=values[pick];parent[end]=starts[pick]
@@ -33,6 +36,36 @@ def shortest_ordered_partition(length, transitions):
     while current>0:
         current=int(parent[current]);bounds.append(current)
     return np.array(bounds[::-1]),float(cost[-1])
+
+
+def _observed_transitions(offset, references, peak_prefix, expected_peaks, spread, boundary_cost):
+    """Batch the same duration and optical costs used by the ordered solver."""
+    ends = np.arange(1, len(references) + 1)
+    limits = np.minimum(ends, np.maximum(3, np.ceil(references * 2.6).astype(int)))
+    # Keep the temporary cost matrix bounded on very tall scans.
+    batch_size = max(1, 64_000 // int(limits.max()))
+    for first in range(0, len(ends), batch_size):
+        batch = slice(first, first + batch_size)
+        end = ends[batch, None]
+        ref = references[batch, None]
+        longest = int(limits[batch].max())
+        heights = np.arange(longest, 0, -1)
+        starts = end - heights
+        deviation = np.abs(np.log(heights / ref))
+        z = deviation / spread
+        loss = 2 * (np.sqrt(1 + z * z) - 1)
+        # A partly visible terminal section may be thin. Wide sections still
+        # pay the interior duration penalty.
+        edge = (starts == 0) | (end == len(ends))
+        edge_loss = 2 * (np.sqrt(1 + (deviation / .3)**2) - 1)
+        loss = np.where(edge & (heights < ref), np.minimum(loss, edge_loss), loss)
+        counts = peak_prefix[offset + end] - peak_prefix[offset + np.maximum(starts, 0)]
+        missing_weight = np.where(edge, 1.2, .4)
+        optical = 2.5 * np.maximum(0, counts - expected_peaks) + missing_weight * np.maximum(0, expected_peaks - counts)
+        increments = loss + optical + .35 + boundary_cost[batch, None]
+        for row, limit in enumerate(limits[batch]):
+            allowed = slice(longest - limit, None)
+            yield starts[row, allowed], increments[row, allowed]
 
 
 def paper_support(raw,pitch,min_contrast_ratio=0.18,min_snr=3.0):
@@ -180,34 +213,61 @@ def scale_hypotheses(units,raw,mask,period_hint):
 
 
 def recover_peripheral_support(raw, units, bands, mask, core, period):
-    """Validate faint outer papers against local flanks, not global brightness.
-
-    Require two independently detected strips, a complete nearby proposal,
-    and contrast above 3.291 robust noise standard deviations in two strips.
-    This is an evidence gate, not a calibrated probability of paper identity.
-    Updates only the observation mask; never fabricates a periodic candidate.
-    """
-    recovered=[]
-    existing=runs(mask)
-    if existing:
-        lo,hi=existing[0][0],existing[-1][1]
-        for u in units:
-            a=max(0,int(u['top']));b=min(len(mask),int(u['bottom']))
-            if not (b<=lo or a>=hi) or min(abs(b-lo),abs(a-hi))>period:continue
-            if abs(np.log(max(1,b-a)/period))>3.291*.18:continue
-            member=[bands[k] for k in u['band_ids']]
-            if not member or not any(len(q.get('source_strips',[]))>=2 for q in member):continue
-            flank=max(3,int(period/4));votes=[]
-            for stripe in raw:
-                interior=stripe[a:b];left=stripe[max(0,a-flank):a];right=stripe[b:min(len(mask),b+flank)]
-                if len(left)<2 or len(right)<2:continue
-                residual=stripe-gaussian_filter1d(stripe,1.)
-                sigma=max(.5,1.4826*float(np.median(abs(residual))))
-                z=(float(np.median(interior))-max(float(np.median(left)),float(np.median(right))))/sigma
-                votes.append(z)
-            if sum(z>3.291 for z in votes)>=2:
-                mask[a:b]=True;core[a:b]=True
-                recovered.append(dict(unit_id=u['id'],interval=[a,b],strip_contrast_z=votes))
+    """Recover observed outer papers while leaving the gaps between them free."""
+    existing = runs(mask)
+    if not existing:
+        return []
+    residual = raw - gaussian_filter1d(raw, 1., axis=1)
+    sigma = np.maximum(.5, 1.4826 * np.median(abs(residual), axis=1))
+    flank = max(3, int(period / 4))
+    recovered = []
+    for side, frontier, ordered in (('top', existing[0][0], reversed(units)),
+                                    ('bottom', existing[-1][1], iter(units))):
+        # A confirmed dim layer becomes the local reference for the next one.
+        # Weak layers at one end are independent of the count elsewhere.
+        for unit in ordered:
+            a = max(0, int(unit['top']))
+            b = min(len(mask), int(unit['bottom']))
+            ids = unit['band_ids']
+            if not .56 * period <= b - a <= 1.8 * period:
+                # With a wide gap the provisional box can reach halfway to
+                # the next paper. Use its measured ridge extent in that case.
+                if len(ids) != 1:
+                    continue
+                band = bands[ids[0]]
+                if 'top' not in band or 'bottom' not in band:
+                    continue
+                a = max(0, int(np.floor(band['top'])))
+                b = min(len(mask), int(np.ceil(band['bottom'])))
+                ridge_gap = frontier - b if side == 'top' else a - frontier
+                if ridge_gap <= period or not max(3, .20 * period) <= b - a <= 1.8 * period:
+                    continue
+            gap = frontier - b if side == 'top' else a - frontier
+            if gap < 0:
+                continue
+            detached = gap > period
+            if detached and len(ids) != 1:
+                continue
+            strips = sorted({s for i in ids for s in bands[i].get('source_strips', [])})
+            if len(strips) < 2 or a < 2 or len(mask) - b < 2:
+                continue
+            sample = raw[strips]
+            above = np.median(sample[:, max(0, a-flank):a], axis=1)
+            below = np.median(sample[:, b:min(len(mask), b+flank)], axis=1)
+            face = np.percentile(sample[:, a:b], 75, axis=1)
+            background = np.maximum(above, below)
+            if detached:
+                # A detached paper also needs a visibly dark separation
+                # from the stack across the same independently observed strips.
+                separation = sample[:, b:frontier] if side == 'top' else sample[:, frontier:a]
+                background = np.maximum(background, np.percentile(separation, 75, axis=1))
+            contrast = (face - background) / sigma[strips]
+            if np.count_nonzero(contrast > 3.291) >= 2:
+                mask[a:b] = core[a:b] = True
+                frontier = a if side == 'top' else b
+                recovered.append(dict(unit_id=unit['id'], side=side, interval=[a, b],
+                                      center=(a + b) / 2, strip_contrast_z=contrast.tolist(),
+                                      gap_pixels=float(gap)))
     return recovered
 
 
@@ -252,11 +312,10 @@ def fit_exposed_faces(units, raw, resolution):
     changes=[]
     for i,unit in enumerate(units):
         top,bottom=original[i]
-        # A local merge already removed an unsupported internal cut. Preserve
-        # the measured partition faces for that repaired body; fitting an
-        # exposed gradient extremum here would trim the same real sheet again
-        # and reintroduce the short-box geometry the merge removed.
-        if ((unit.get('evidence') or {}).get('joint_resegmentation') or {}).get('local_merge'):
+        body = (unit.get('evidence') or {}).get('joint_resegmentation') or {}
+        merged = body.get('local_merge') or {}
+        # Preserve the measured outer faces of a thickness-based merge.
+        if merged.get('reason') == 'shared_inferred_source_without_independent_boundary':
             continue
         middle=int((top+bottom)/2)
         exposed_top=i==0 or original[i-1][1]<top
@@ -288,8 +347,21 @@ def fit_exposed_faces(units, raw, resolution):
     return changes
 
 
+def _has_gray_seam(signals, cut, pitch):
+    """Look for a dark trough near the proposed cut in multiple strips."""
+    radius = max(1, round(.18 * pitch))
+    rows = np.arange(max(1, cut - radius), min(signals.shape[1] - 1, cut + radius + 1))
+    gray = signals[:, rows]
+    is_trough = (gray <= signals[:, rows - 1]) & (gray <= signals[:, rows + 1])
+    above = np.maximum.accumulate(signals, axis=1)
+    below = np.maximum.accumulate(signals[:, ::-1], axis=1)[:, ::-1]
+    prominence = np.minimum(above[:, rows - 1], below[:, rows + 1]) - gray
+    threshold = np.maximum(2., .035 * np.ptp(signals, axis=1, keepdims=True))
+    return np.count_nonzero(np.any(is_trough & (prominence >= threshold), axis=1)) >= 2
+
+
 def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_source="gray",
-                    pair_evidence_score=None, structure_hint=None):
+                    pair_evidence_score=None, structure_hint=None, *, recover_seams=None):
     if boundary_source not in {'gray','gradient'}:
         raise ValueError('boundary_source must be gray or gradient')
     audit=dict(before_count=len(units),after_count=len(units),actions=[],unresolved=[],applied=False,
@@ -297,15 +369,17 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
         original_units=[dict(id=u['id'],top=u['top'],bottom=u['bottom'],band_ids=u['band_ids']) for u in units])
     if len(units)<6:return units,dict(audit,reason='insufficient_repetition_for_physical_scale')
     raw=observation['raw_signals'];hint=period_hint or np.median([u['bottom']-u['top'] for u in units])
+    band_centers = np.array([band['center'] for band in bands], dtype=float)
+    center_rows = np.clip(np.rint(band_centers).astype(int), 0, raw.shape[1] - 1)
 
     # Try with relaxed thresholds first to avoid losing too many papers
     mask,core,support=paper_support(raw,hint,min_contrast_ratio=0.12,min_snr=1.5)
-    eligible=[u for u in units if any(mask[int(np.clip(round(bands[k]['center']),0,len(mask)-1))] for k in u['band_ids'])]
+    eligible=[u for u in units if any(mask[center_rows[k]] for k in u['band_ids'])]
 
     # If too many units lost, retry with even more relaxed thresholds
     if len(eligible) < len(units) * 0.4:  # Changed from 0.5 to 0.4 for more aggressive retry
         mask_relaxed,core_relaxed,support_relaxed=paper_support(raw,hint,min_contrast_ratio=0.10,min_snr=1.0)
-        eligible_relaxed=[u for u in units if any(mask_relaxed[int(np.clip(round(bands[k]['center']),0,len(mask_relaxed)-1))] for k in u['band_ids'])]
+        eligible_relaxed=[u for u in units if any(mask_relaxed[center_rows[k]] for k in u['band_ids'])]
         if len(eligible_relaxed) > len(eligible):
             mask,core,support=mask_relaxed,core_relaxed,support_relaxed
             eligible=eligible_relaxed
@@ -352,9 +426,16 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
                 measured.append((int(c),float(np.median(estimates))))
     if len(measured)>=5:
         xs=np.array([q[0] for q in measured]);ys=np.array([q[1] for q in measured])
-        for y in range(len(mask)):
-            near=ys[np.abs(xs-y)<8*period]
-            if len(near)>=4:local_period[y]=float(np.median(near))
+        radius = int(np.ceil(8 * period)) - 1
+        rows = np.arange(len(mask))
+        starts = np.searchsorted(xs, rows - radius, side='left')
+        ends = np.searchsorted(xs, rows + radius, side='right')
+        # Consecutive rows with the same neighbors share one median.
+        changes = np.flatnonzero(np.r_[True, (np.diff(starts) != 0) | (np.diff(ends) != 0), True])
+        for start, end in zip(changes, changes[1:]):
+            nearby = ys[starts[start]:ends[start]]
+            if len(nearby) >= 4:
+                local_period[start:end] = np.median(nearby)
         local_period=gaussian_filter1d(local_period,max(1,period))
     deviations=np.array([abs(np.log(q[1]/period)) for q in measured])
     spread=max(.12,min(.3,1.4826*float(np.median(deviations)))) if len(deviations) else .18
@@ -398,40 +479,39 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
         parameters_learned_from_image=['edge_FWHM','raw_recurrence','local_period','spacing_dispersion'],
         count_labels_used=False)
     output=[];plans=[]
+    band_supported = mask[center_rows]
+    unit_tops = np.asarray([u['top'] for u in units])
+    unit_bottoms = np.asarray([u['bottom'] for u in units])
+    proposals_by_band = {}
+    for proposal in proposals:
+        members = proposal['band_ids']
+        if members:
+            proposals_by_band.setdefault(members[0], []).append(members)
     for a,b in runs(mask):
         # Every boundary is free to move. A region that used to contain three
         # boxes can become two sections; no old rectangle is a fixed container.
         length=b-a
-        def transitions(end):
-            y=a+end;ref=float(local_period[min(len(mask)-1,int(y-period/2))])
-            max_length=min(end,max(3,int(np.ceil(ref*2.6))))
-            starts=np.arange(max(0,end-max_length),end)
-            heights=end-starts;z=np.abs(np.log(heights/ref))/spread
-            loss=2*(np.sqrt(1+z*z)-1)
-            # 薄的边缘区段可能是部分可见纸身；宽框不能借此豁免厚度代价。
-            # 之前对大/小框对称放宽，会让两个纸身合并的大框通过。
-            edge=(starts==0)|(end==length)
-            edge_loss=2*(np.sqrt(1+(np.abs(np.log(heights/ref))/.3)**2)-1)
-            loss=np.where(edge & (heights<ref),np.minimum(loss,edge_loss),loss)
-            counts=peak_prefix[y]-peak_prefix[a+starts]
-            missing_weight=np.where(edge,1.2,.4)
-            optical=2.5*np.maximum(0,counts-expected_peaks)+missing_weight*np.maximum(0,expected_peaks-counts)
-            increments=loss+optical+.35+(0. if end==length else cut_cost[min(y,len(mask)-1)])
-            return starts,increments
-        bounds,total=shortest_ordered_partition(length,transitions)
+        ends = np.arange(a + 1, b + 1)
+        ref_rows = np.minimum(len(mask) - 1, (ends - period / 2).astype(int))
+        boundary_cost = cut_cost[np.minimum(len(mask) - 1, ends)]
+        boundary_cost[-1] = 0.
+        transitions = _observed_transitions(a, local_period[ref_rows], peak_prefix,
+                                            expected_peaks, spread, boundary_cost)
+        bounds,total=_solve_partition(length,transitions)
         bounds=bounds+a
         plan=dict(interval=[int(a),int(b)],bounds=bounds.tolist(),cost=total)
         plans.append(plan)
         for top,bottom in zip(bounds,bounds[1:]):
-            ids=[i for i,band in enumerate(bands) if top<=band['center']<bottom and mask[int(np.clip(round(band['center']),0,len(mask)-1))]]
-            sources=[u for u in units if min(bottom,u['bottom'])>max(top,u['top'])]
-            native=[p for p in proposals if p['band_ids'] and all(k in ids for k in p['band_ids'])]
-            inferred=not native or (top>a and depth[top]<.2) or (bottom<b and depth[bottom]<.2)
+            ids = np.flatnonzero(band_supported & (top <= band_centers) & (band_centers < bottom)).tolist()
+            source_ids = np.flatnonzero(np.minimum(bottom, unit_bottoms) > np.maximum(top, unit_tops))
+            members = set(ids)
+            observed = any(members.issuperset(p) for i in ids for p in proposals_by_band.get(i, ()))
+            inferred=not observed or (top>a and depth[top]<.2) or (bottom<b and depth[bottom]<.2)
             score=float(np.mean([bands[i]['score'] for i in ids])) if ids else .5
             output.append(dict(id=f'section_{len(output):05d}',top=float(top),bottom=float(bottom),band_ids=ids,
                 score=score*(.65 if inferred else 1.),coverage=float(np.mean(core[top:bottom])),
                 structure='paper_body',thickness_inferred=bool(inferred),
-                evidence=dict(joint_resegmentation=dict(source_unit_ids=[u['id'] for u in sources],
+                evidence=dict(joint_resegmentation=dict(source_unit_ids=[units[i]['id'] for i in source_ids],
                     normal_height=float(np.mean(local_period[top:bottom])),
                     top_gray_support=float(depth[top]),bottom_gray_support=float(depth[min(bottom,len(mask)-1)]),
                     paper_coverage=float(np.mean(core[top:bottom])),inference=bool(inferred)))))
@@ -462,10 +542,22 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
             short_with_normal = (min(prior_height, height) < .75*max(ref, 1.0)
                                  and max(prior_height, height) >= .85*max(ref, 1.0))
             missing_band_identity = not prior.get('band_ids') or not section.get('band_ids')
-            if (shared_source_merge_scope
+            band_ids = prior['band_ids'] + section['band_ids']
+            start, cut, end = int(prior['top']), int(section['top']), int(section['bottom'])
+            # A short foreground run can be split on a rising shoulder by
+            # the duration cost. Demand independent evidence for that cut.
+            unsupported_split = (
+                recover_seams is not None and expected_peaks == 1 and prior['bottom'] == section['top']
+                and prior_sources == sources and len(shared) == 1
+                and prior_height + height <= 1.65 * ref and depth[cut] < .12
+                and len(band_ids) == 1 and len(bands[band_ids[0]].get('source_strips', ())) >= 2
+                and peak_prefix[end] - peak_prefix[start] <= 1
+                and not _has_gray_seam(raw[:, start:end], cut - start, ref)
+            )
+            legacy_merge = (shared_source_merge_scope
                     and prior.get('thickness_inferred') and section.get('thickness_inferred')
-                    and not prior_body.get('local_merge')
-                    and shared and (short_with_normal or missing_band_identity)):
+                    and shared and (short_with_normal or missing_band_identity))
+            if (unsupported_split or legacy_merge) and not prior_body.get('local_merge'):
                 old_id=section['id']
                 prior['bottom']=section['bottom']
                 prior['band_ids']=sorted(set(prior.get('band_ids',[])) | set(section.get('band_ids',[])))
@@ -476,70 +568,32 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
                 merged_body['normal_height']=float(np.mean([prior_body.get('normal_height',ref),body.get('normal_height',ref)]))
                 merged_body['paper_coverage']=float(np.mean([prior_body.get('paper_coverage',0.0),body.get('paper_coverage',0.0)]))
                 merged_body['inference']=True
+                if unsupported_split:
+                    merged_body['bottom_gray_support'] = body['bottom_gray_support']
+                reason = ('unsupported_split_inside_observed_face' if unsupported_split else
+                          'shared_inferred_source_without_independent_boundary')
                 merged_body['local_merge']=dict(shared_source_unit_ids=sorted(shared),
                                                  merged_section_id=old_id,
-                                                 reason='shared_inferred_source_without_independent_boundary')
+                                                 reason=reason)
                 prior.setdefault('evidence',{})['joint_resegmentation']=merged_body
                 shared_source_merges.append(dict(kept_section=prior['id'],merged_section=old_id,
                                                  shared_source_unit_ids=sorted(shared),
-                                                 resulting_interval=[float(prior['top']),float(prior['bottom'])]))
+                                                 resulting_interval=[float(prior['top']),float(prior['bottom'])],
+                                                 reason=reason))
                 continue
         merged.append(section)
     output=merged
 
-    # Recover one directly observed outer unit when resegmentation dropped it
-    # at the image boundary.  This is limited to an edge, a small count loss,
-    # a native band identity and foreground support; it cannot fill an
-    # interior gap or create a periodic box.
-    edge_recoveries=[]
-    if units and len(units)-len(output) in (1, 2) and output:
-        output_centers=np.asarray([(u['top']+u['bottom'])/2 for u in output])
-        initial_centers=np.asarray([(u['top']+u['bottom'])/2 for u in units])
-        native_gap=float(np.median(np.diff(initial_centers))) if len(initial_centers)>2 else float(period)
-        candidates_edge=[units[0], units[-1]]
-        for candidate in candidates_edge:
-            center=float((candidate['top']+candidate['bottom'])/2)
-            before=center < float(output_centers[0])-0.35*native_gap
-            after=center > float(output_centers[-1])+0.35*native_gap
-            if not (before or after) or not candidate.get('band_ids'):
-                continue
-            index=int(np.clip(round(center),0,len(mask)-1))
-            native_score=float(np.mean([bands[k].get('score',0.0)
-                                        for k in candidate.get('band_ids',[])
-                                        if 0 <= k < len(bands)]))
-            # A true edge candidate can lie just outside the conservative raw
-            # foreground mask.  Native multi-strip band evidence may authorize
-            # it; the mask remains the preferred path.
-            if not bool(mask[index]) and native_score < 3.0:
-                continue
-            if native_score < 1.0:
-                continue
-            if any(abs(center-q)<0.45*native_gap for q in output_centers):
-                continue
-            candidate_top=float(candidate['top']); candidate_bottom=float(candidate['bottom'])
-            if any(min(candidate_bottom, float(q['bottom'])) > max(candidate_top, float(q['top']))
-                   for q in output):
-                continue
-            recovered=dict(candidate, structure='paper_body', thickness_inferred=False,
-                           edge_recovered=True,
-                           evidence=dict(candidate.get('evidence') or {},
-                                         edge_recovery=dict(source='native_edge_unit',
-                                                             foreground_support=True,
-                                                             native_gap=native_gap)))
-            if before:
-                recovered['bottom']=min(float(recovered['bottom']),float(output[0]['top']))
-            else:
-                recovered['top']=max(float(recovered['top']),float(output[-1]['bottom']))
-            if recovered['bottom']>recovered['top']:
-                output.append(recovered)
-                edge_recoveries.append(dict(center=center,side='top' if before else 'bottom',
-                                            source_unit=candidate['id']))
-                output.sort(key=lambda u:u['top'])
-                output_centers=np.asarray([(u['top']+u['bottom'])/2 for u in output])
     audit['shared_source_merge_scope']=bool(shared_source_merge_scope)
     audit['shared_source_merges']=shared_source_merges
-    audit['edge_recoveries']=edge_recoveries
+    audit['edge_recoveries']=[dict(source_unit=item['unit_id'], center=item['center'], side=item['side'])
+                              for item in recovered]
     audit['after_edge_recovery_count']=len(output)
+    actions=[dict(action='joint_resegment',source_ids=[u['id'] for u in units],plans=plans)]
+    if recover_seams is not None:
+        output, splits = recover_seams(output, bands, observation, local_period, peaks_per_body=expected_peaks)
+        audit['narrow_seam_splits'] = splits
+        actions.extend(dict(action='split_observed_narrow_seam', **split) for split in splits)
     faces=fit_exposed_faces(output,raw,support['edge_resolution_pixels'])
     audit['exposed_face_fitting']=faces
     original_bounds=[(u['top'],u['bottom']) for u in units]
@@ -549,6 +603,6 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
         local_references=[float(local_period[int(min(len(mask)-1,(u['top']+u['bottom'])/2))]) for u in units],
         inferred_regions=sum(u['thickness_inferred'] for u in output),
         background_rejected_unit_ids=[u['id'] for u in units if u not in eligible],
-        actions=[dict(action='joint_resegment',source_ids=[u['id'] for u in units],plans=plans)])
+        actions=actions)
     assert all(a['bottom']<=b['top'] for a,b in zip(output,output[1:]))
     return output,audit

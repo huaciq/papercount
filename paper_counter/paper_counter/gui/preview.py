@@ -79,6 +79,8 @@ class ImageView(QtWidgets.QGraphicsView):
         self._key = None
         self._picture = None
         self._fitted = True
+        self._mark_items = []
+        self._marks_visible = True
         self._number_items = []
         self._numbers_visible = False
 
@@ -87,6 +89,7 @@ class ImageView(QtWidgets.QGraphicsView):
             self.scene().clear()
             self._picture = None
             self._key = None
+            self._mark_items.clear()
             self._number_items.clear()
         self._placeholder = message
         self.setDragMode(self.NoDrag)
@@ -96,6 +99,7 @@ class ImageView(QtWidgets.QGraphicsView):
         if self._picture is not None and self._key == key:
             return
         self.scene().clear()
+        self._mark_items.clear()
         self._number_items.clear()
         self._key = key
         self._picture = self.scene().addPixmap(QtGui.QPixmap.fromImage(preview.image))
@@ -126,20 +130,29 @@ class ImageView(QtWidgets.QGraphicsView):
         fill = QtGui.QColor(color)
         fill.setAlpha(30)
         brush = QtGui.QBrush(fill) if mark.closed else QtGui.QBrush()
-        self.scene().addPath(path, pen, brush)
+        item = self.scene().addPath(path, pen, brush)
+        item.setVisible(self._marks_visible)
+        self._mark_items.append(item)
         label = self.scene().addSimpleText(str(mark.number))
         label.setBrush(color)
         label.setPen(QtGui.QPen(QtGui.QColor('#121f28'), 0.6))
         label.setPos(points[0])
         label.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
         label.setZValue(2)
-        label.setVisible(self._numbers_visible)
+        label.setVisible(self._numbers_visible and self._marks_visible)
         self._number_items.append(label)
+
+    def set_marks_visible(self, visible: bool):
+        self._marks_visible = visible
+        for item in self._mark_items:
+            item.setVisible(visible)
+        for label in self._number_items:
+            label.setVisible(visible and self._numbers_visible)
 
     def set_numbers(self, visible: bool):
         self._numbers_visible = visible
         for label in self._number_items:
-            label.setVisible(visible)
+            label.setVisible(visible and self._marks_visible)
 
     def fit_image(self):
         self._fitted = True
@@ -152,6 +165,14 @@ class ImageView(QtWidgets.QGraphicsView):
             if not area.isEmpty():
                 self._fitted = False
                 self.fitInView(area, QtCore.Qt.KeepAspectRatio)
+
+    def focus_marks(self, marks: tuple[Mark, ...]):
+        if marks:
+            xs, ys = zip(*(point for mark in marks for point in mark.points))
+            width, height = max(xs) - min(xs), max(ys) - min(ys)
+            margin = max(12., .14 * max(width, height))
+            self.focus_area(QtCore.QRectF(min(xs) - margin, min(ys) - margin,
+                                          width + 2 * margin, height + 2 * margin))
 
     def zoom(self, factor: float):
         if self._picture is None:

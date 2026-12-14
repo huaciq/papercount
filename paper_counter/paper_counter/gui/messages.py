@@ -12,10 +12,15 @@ STATUS_HELP = {
     'ok': '本次检测已经完成。',
     'review_required': '已给出计数，需要对照原图确认检测位置和数量。',
     'insufficient_evidence': '图中可用于计数的线索偏少，需要人工确认数量。',
+    'overexposed': '纸边大面积过曝，纸缝无法辨认。本帧没有有效计数，请降低曝光后重拍。',
     'error': '本次检测未能完成，原因见诊断详情。',
 }
 
 _WARNINGS = {
+    'Overexposure has erased paper boundaries. Discard this count and recapture at lower exposure.':
+        STATUS_HELP['overexposed'],
+    'Check framing and lighting at the end of the stack. Outer sheets may be missing.':
+        '纸垛末端接近画面边缘或亮度衰减，可能漏掉端纸。请检查视野和照明是否覆盖整垛。',
     'Boxes count explicit image structures; legacy edge-count ground truth is not automatically compatible.':
         '当前按图中识别出的结构框计数。核对张数时，请确认人工参考数采用相同的计数口径。',
     'Pair phase is ambiguous; structure boxes do not prove physical paper identity.':
@@ -40,8 +45,15 @@ _WARNINGS = {
         '有一处较弱的芯层纹理，已在相邻取样条带的对应位置找到。',
     'Some raw troughs intersect activity envelopes; shared box cuts are constrained and require review.':
         '部分暗缝与波浪区域重合，需要结合原图核对框的分界。',
-    'Review film boxes against the stripe spacing measured before detection.':
-        '检测框的间距和原图薄膜条纹的间距有差异，需要核对框的位置。',
+    'No repeating film lines found.': '图中未找到间距规律的薄膜亮线。',
+    'No stack of film lines found.': '图中未找到能连续追踪的薄膜叠层。',
+}
+
+_FILM_WARNINGS = {
+    'Cuts disagree': '多条采样带的计数不一致，请对照检测图核对。',
+    'Pooled evidence gives': '合并各采样带证据后的计数有差异，请核对有争议的薄膜。',
+    'Film spacing is irregular': '薄膜间距变化较大，请核对图中是否拍到了散尾或翘边。',
+    'No clean dark film band': '贯穿整叠的暗带不够清晰，请核对亮线被遮挡的位置。',
 }
 
 _NUMBERED_WARNINGS = {
@@ -68,10 +80,7 @@ _DETECTION_ERRORS = {
     'Expected gray, BGR or BGRA input': '请使用灰度图或标准彩色图片。',
     'Region detection needs at least 8 rows and 16 columns': '检测区域太小，至少需要八行、十六列像素。',
     'Projection image exceeds preparation.max_pixels': '图片分辨率超过波浪检测的处理范围。',
-    'Film band requires a visible, repeated stripe spacing': '图中没有找到清晰且重复的薄膜条纹。',
-    'Film band requires at least 16 image rows': '图片高度不足，薄膜识别至少需要十六行像素。',
-    'Film band has insufficient continuous foreground': '可见的连续薄膜区域太少。',
-    'Film band has insufficient repeat contrast across the film': '薄膜条纹与背景的区别不够清楚。',
+    'Image too small for film counting': '薄膜检测要求图片宽和高均至少为 64 像素。',
     'Unknown recipe': '当前算法配置无法加载。',
 }
 
@@ -79,6 +88,9 @@ _DETECTION_ERRORS = {
 def warning_text(message: str) -> str:
     if message in _WARNINGS:
         return _WARNINGS[message]
+    for prefix, translation in _FILM_WARNINGS.items():
+        if message.startswith(prefix):
+            return translation
     count, _, text = message.partition(' ')
     if count.isdecimal() and text in _NUMBERED_WARNINGS:
         return _NUMBERED_WARNINGS[text].format(count=count)

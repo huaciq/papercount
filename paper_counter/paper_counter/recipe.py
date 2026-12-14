@@ -135,7 +135,8 @@ class Recipe:
             if isinstance(value,Path) or path.suffix:
                 raise FileNotFoundError(path)
             identifier(value,'recipe name')
-            path=RESOURCE_ROOT/'materials'/f'{value}.yaml'
+            name = 'nail_films_v2' if value == 'nail_film_regions_v1' else value
+            path=RESOURCE_ROOT/'materials'/f'{name}.yaml'
             if not path.is_file():raise ValueError(f'Unknown recipe: {value!r}')
         with path.open(encoding='utf-8') as stream:return cls.from_dict(yaml.safe_load(stream))
 

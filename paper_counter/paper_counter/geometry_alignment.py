@@ -2,7 +2,6 @@
 from __future__ import annotations
 import cv2
 import numpy as np
-from scipy.ndimage import gaussian_filter
 
 
 def center_window(image, width, geometry):
@@ -75,27 +74,43 @@ def center_window(image, width, geometry):
     return image[:, x_start:x_end].copy(), info
 
 
-def align_columns(gray):
+def align_columns(gray, *, preserve_local_motion=False):
     """Integrate a smooth local tangent from the center column, preserving order."""
     raw=gray.astype(np.float32)
     gx=cv2.Sobel(raw,cv2.CV_32F,1,0,ksize=3)
     gy=cv2.Sobel(raw,cv2.CV_32F,0,1,ksize=3)
-    xx=gaussian_filter(gx*gx,(6,9)); yy=gaussian_filter(gy*gy,(6,9))
-    xy=gaussian_filter(gx*gy,(6,9))
+    # The kernel retains the four-sigma extent and reflected boundary of the
+    # separable Gaussian previously applied to each tensor component.
+    tensor = cv2.merge((gx*gx, gy*gy, gx*gy))
+    xx, yy, xy = cv2.split(cv2.GaussianBlur(tensor, (73, 49), 9, sigmaY=6, borderType=cv2.BORDER_REFLECT))
     coherence=np.sqrt((xx-yy)**2+4*xy*xy)/np.maximum(xx+yy,1e-6)
     slopes=np.clip(-xy/np.maximum(yy,1e-6),-.6,.6)
     slopes[coherence<.3]=0
-    h,w=gray.shape; rows=np.arange(h,dtype=np.float32)
-    mapping=np.empty((h,w),np.float32); center=w//2; mapping[:,center]=rows
+    h,w=gray.shape
+    rows = np.arange(h, dtype=np.float64)
+    origin = rows.astype(np.float32)
+    fields = np.ascontiguousarray(slopes.T, dtype=np.float64)
+    mapping = np.empty((w, h), np.float32)
+    center = w // 2
+    mapping[center] = origin
     for direction,indices in ((1,range(center+1,w)),(-1,range(center-1,-1,-1))):
-        current=rows.copy()
+        current = origin
         for x in indices:
-            field=slopes[:,x-direction]
+            field = fields[x-direction]
             candidate=current+direction*np.interp(current,rows,field).astype(np.float32)
-            # Never allow neighboring layer coordinates to fold or cross.
-            if np.min(np.diff(candidate))<.1:
-                candidate=current
-            current=candidate; mapping[:,x]=current
+            # A fold at one height must not freeze the correction for every
+            # other layer in this column. Project only the conflicting rows
+            # back to ordered coordinates with a minimum separation.
+            if np.min(np.diff(candidate)) < .1:
+                if preserve_local_motion:
+                    ordered = candidate - .1 * rows
+                    upper = np.maximum.accumulate(ordered)
+                    lower = np.minimum.accumulate(ordered[::-1])[::-1]
+                    candidate = ((upper + lower) * .5 + .1 * rows).astype(np.float32)
+                else:
+                    candidate = current
+            current=candidate; mapping[x]=current
+    mapping = np.ascontiguousarray(mapping.T)
     xs=np.broadcast_to(np.arange(w,dtype=np.float32),(h,w)).copy()
     valid=(mapping>=0)&(mapping<=h-1)
     return mapping,xs,valid

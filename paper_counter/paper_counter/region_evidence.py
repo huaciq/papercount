@@ -30,8 +30,8 @@ def limit_to_observed_neighbors(bands,profile):
 
 
 def gap_observations(bands,raw):
-    background=float(np.percentile(raw,2))
-    cutoff=background+max(1.5,.015*float(np.percentile(raw,95)-background))
+    background, highlight = np.percentile(raw, [2, 95])
+    cutoff = float(background) + max(1.5, .015 * float(highlight - background))
     output=[]
     for left,right in zip(bands,bands[1:]):
         a=max(0,int(np.ceil(left['bottom'])));b=min(len(raw),int(np.floor(right['top'])))
@@ -61,10 +61,11 @@ def score_pair_phase(candidates,bands,profile,raw):
         beside_background=(i>0 and i-1 in barriers) or j in barriers
         if beside_background and gaps[i]['black_fraction']<.5:
             references.append(c)
+    reference_ids = [c['id'] for c in references]
     # Insufficient observed anchors is genuine ambiguity, not permission to
     # force an arbitrary global pairing or choose a phase by total count.
     if len(references)<2:
-        return dict(enabled=True,reference_ids=[c['id'] for c in references],
+        return dict(enabled=True,reference_ids=reference_ids,
             reliable=False,gaps=gaps,background_barrier_indices=sorted(barriers),reason='insufficient_background_anchored_units')
     def descriptor(c):
         a,b=[bands[i] for i in c['band_ids']]
@@ -72,9 +73,11 @@ def score_pair_phase(candidates,bands,profile,raw):
         return np.array([np.log(widths[0]/widths[1]),
             np.log(max(a['prominence'],1e-6)/max(b['prominence'],1e-6)),
             np.log(c['bottom']-c['top'])])
+    profile_rows = np.arange(len(profile), dtype=float)
+    profile_values = profile.astype(float, copy=False)
     def waveform(c):
         rows=np.linspace(c['top'],c['bottom'],64)
-        z=np.interp(rows,np.arange(len(profile)),profile);z-=np.mean(z)
+        z=np.interp(rows,profile_rows,profile_values);z-=np.mean(z)
         return z/max(np.linalg.norm(z),1e-6)
     descriptors=np.array([descriptor(c) for c in references])
     center=np.median(descriptors,axis=0)
@@ -97,8 +100,8 @@ def score_pair_phase(candidates,bands,profile,raw):
         c['phase_rejected']=bool(i in barriers and (shape<.5 or correlation<.3))
         c['evidence']['pair_phase']=dict(shape_similarity=shape,waveform_correlation=correlation,
             interior_gray=g['median_gray'],background_fraction=g['black_fraction'],
-            crosses_observed_background=i in barriers,reference_ids=[r['id'] for r in references])
-    return dict(enabled=True,reliable=True,reference_ids=[c['id'] for c in references],
+            crosses_observed_background=i in barriers,reference_ids=reference_ids.copy())
+    return dict(enabled=True,reliable=True,reference_ids=reference_ids,
         gaps=gaps,background_barrier_indices=sorted(barriers),
         ordered_descriptor_median=center.tolist(),ordered_descriptor_scale=spread.tolist())
 

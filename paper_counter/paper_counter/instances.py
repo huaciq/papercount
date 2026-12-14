@@ -20,7 +20,7 @@ def exported_tracks(raw,original_shape,rotation_ccw_degrees=0):
     return tracks
 
 
-def counted_instances(count,unit,boxes,tracks):
+def counted_instances(count,unit,boxes,tracks,*,films=()):
     instances=[]
     for box in boxes:
         inferred=bool(box.get('thickness_inferred',False))
@@ -33,6 +33,10 @@ def counted_instances(count,unit,boxes,tracks):
         points=[dict(x=p['input_x'],y=p['input_y'],strip_index=p['strip_index']) for p in track['observations']]
         instances.append(PaperInstance(f"track:{track['track_id'] or track['number']}",unit,'measured_boundary',
             dict(observations=points),(Evidence('boundary_track',track['track_id'],bool(points)),)))
+    for film in films:
+        film_id = f"film:{film['number']}"
+        instances.append(PaperInstance(film_id, unit, 'film_crossing',
+            dict(x=film['input_x'], y=film['input_y']), (Evidence('bright_film_line', film_id, True),)))
     # Preserve count-only legacy responses without inventing a measured x,
     # a full-body box, or a second edge that the detector never observed.
     if not instances:
@@ -46,6 +50,9 @@ def counted_instances(count,unit,boxes,tracks):
 
 def instances_from_raw(raw):
     info=raw.debug_info['pipeline']
+    if raw.debug_info.get('algorithm') == 'nail_films':
+        from .film_output import film_coordinates
+        return counted_instances(raw.count, info['count_unit'], [], [], films=film_coordinates(raw))
     original=raw.debug_info.get('input_original_shape',raw.debug_info['image_shape'])
     tracks=exported_tracks(raw,original,raw.debug_info.get('rotation_ccw_degrees',0))
     from .region_output import box_coordinates

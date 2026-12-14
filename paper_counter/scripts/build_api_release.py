@@ -28,7 +28,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
     os.chdir(root)
     # Keep the distributed configurations identical to the current explicit files.
-    for name in ("default.yaml", "paper_layers_v4.yaml", "regions.yaml", "tracks_preprocessed.yaml", "corrugated.yaml"):
+    for name in ("default.yaml", "paper_layers_v4.yaml", "regions.yaml", "tracks_preprocessed.yaml",
+                 "corrugated.yaml", "nail_films.yaml"):
         config_path = root / "configs" / name
         if config_path.exists():
             (root / "paper_counter" / "presets" / name).write_bytes(config_path.read_bytes())

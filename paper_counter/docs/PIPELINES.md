@@ -27,7 +27,7 @@ python infer.py --recipe corrugated_side_v2
 | 配方 | 策略 | 方法族 | 计数单位 |
 | --- | --- | --- | --- |
 | `regions_generic_v1` | `GenericRegionsPipeline` | regions | optical_unit，明确可见的光学结构 |
-| `nail_film_regions_v1` | `NailFilmRegionsPipeline` | regions | optical_unit，薄膜成像条纹 |
+| `nail_films_v2` | `NailFilmPipeline` | films | film，甲片载体薄膜 |
 | `corrugated_side_v2` | `CorrugatedBodyV2Pipeline` | regions | board，根据实测接缝分段的纸板 |
 | `tracks_existing_v1` | `ExistingTracksPipeline` | tracks | paper_edge，原有计数边界 |
 | `corrugated_wave_projection_strip_v2` | `CorrugatedProjectionPipeline` | projection | board，波浪芯层检测后归组的纸板假设 |
@@ -37,14 +37,14 @@ python infer.py --recipe corrugated_side_v2
 其固定材料参数、批量材料映射及不确定性输出见 [波浪投影说明](CORRUGATED_PROJECTION.md)。
 轨迹增强版本仍可使用 `preset="tracks_preprocessed"`、`preset="paper_layers_v4"` 等旧别名。
 
-`nail_film_regions_v1` 用于美甲薄膜的侧面成像。它根据原图条纹的重复对比度定位连续条纹带，
-裁出带边界的矩形，再按条纹极性和间距准备检测输入，交给通用三条带框检测。
-当检测框间距明显偏离原图条纹间距时，它会在选中的带内缩窄取样并复检。
-`film_crop.png` 保存原像素裁图，`debug_info.json` 中的 `geometry_preprocessing.film_band`
-记录裁剪范围和定位依据，`detection_boxes.json` 的 `input_polygon` 可用于回画原图。
+`nail_films_v2` 使用 `mj` 分支的薄膜亮线算法处理叠放甲片载体的侧面图像。算法自动寻找干净暗带，沿多条弯曲采样带追踪连续亮线，再根据线宽、共同可见范围和间距选出薄膜序列。采样带计数分歧或间距异常时，结果会提示复核。
+
+桌面端选择「美甲专用」，Python API 可用 `PaperDetector(recipe="nail_films_v2")` 或 `PaperDetector(preset="nail_films")`。旧内置名称 `nail_film_regions_v1` 也会加载 `nail_films_v2`，自定义配方可从新的内置配方开始调整。
+
+`film_detections.json` 记录计入的薄膜与采样带证据，`input_x` 和 `input_y` 可用于在原图上标记采样带与薄膜的交点。完整调试模式会将检测中生成的暗带质量图保存为 `quality_map.png`。
 
 ```powershell
-python scripts/batch_detect.py --datasets "261119美甲-h韩国" --recipe nail_film_regions_v1
+python scripts/batch_detect.py --datasets "261119美甲-h韩国" --recipe nail_films_v2
 ```
 
 ## 参数与资源

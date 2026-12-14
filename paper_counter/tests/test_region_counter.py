@@ -84,6 +84,15 @@ def test_nms_and_ownership_are_different_operations():
     assert [b['id'] for b in select_nonconflicting(kept)]==['a','next']
 
 
+def test_nms_records_the_first_accepted_overlapping_owner():
+    right = dict(id='right', top=4., bottom=14., score=3.)
+    left = dict(id='left', top=0., bottom=10., score=2.)
+    middle = dict(id='middle', top=2., bottom=12., score=1.)
+    kept, removed = region_nms([middle, left, right], threshold=.55)
+    assert kept == [left, right]
+    assert removed == [dict(candidate='middle', owner='right', reason='duplicate_region_iou')]
+
+
 def test_api_compact_and_full_boxes_use_explicit_coordinates(tmp_path):
     from paper_counter.region_output import save_regions
     image=stack(count=6)
@@ -193,3 +202,197 @@ def test_local_deskew_counts_tilted_layers_without_the_textured_margin(orientati
     raw_x, raw_y = centers[:, 1], height - 1 - centers[:, 0]
     raw_distance = raw_y - (slope * (raw_x - (width - 1) / 2) + 1.3 * np.sin(raw_x / 48)) - start
     assert raw_distance / pitch == pytest.approx(np.arange(count), abs=.3)
+
+
+def test_local_deskew_preserves_a_nearly_horizontal_strip():
+    height, width, count, pitch = 720, 520, 64, 8
+    y, x = np.mgrid[:height, :width]
+    distance = y - 95 - .01 * (x - width / 2)
+    layer = np.rint(distance / pitch)
+    offset = distance - layer * pitch
+    image = 20 + 132 * ((0 <= layer) & (layer < count)) * np.exp(-.5 * (offset / 1.35)**2)
+
+    result = PaperDetector(recipe='regions_generic_v1').detect(image.astype(np.uint8), orientation='keep')
+    geometry = result.raw_result.debug_info['geometry_preprocessing']
+    assert result.count == count
+    assert result.detection_shape[1] == 225
+    assert geometry['angle_estimation']['selected_source'] == 'source_strip'
+    assert geometry['angle_estimation']['measured_angle_degrees'] == pytest.approx(.57, abs=.25)
+    assert geometry['rotation_degrees'] == geometry['input_to_detection'][1][0] == 0.
+
+
+@pytest.mark.parametrize('flip', [False, True])
+def test_crop_keeps_a_detached_paper_and_ignores_a_local_reflection(flip):
+    height, width, count, pitch = 5472, 230, 65, 7
+    y, x = np.ogrid[:height, :width]
+    slanted = y - .024 * (x - width / 2)
+    distance = slanted - 160
+    layer = np.rint(distance / pitch)
+    offset = distance - layer * pitch
+    image = 6 + 204 * ((layer >= 0) & (layer < count - 1)) * np.exp(-.5 * (offset / 1.1)**2)
+    outer = 160 + (count - 2) * pitch + 35
+    image += 38 * np.exp(-.5 * ((slanted - outer) / 1.2)**2)
+    image += 170 * (abs(x - width / 2) < 11) * np.exp(-.5 * ((slanted - outer - 2 * pitch) / 1.1)**2)
+    camera = np.rot90(np.rint(image).astype(np.uint8), -1)
+    if flip:
+        camera = np.fliplr(camera)
+
+    result = PaperDetector(recipe='regions_generic_v1').detect(camera.copy())
+
+    assert result.count == count
+    centers = sorted(float(np.mean(np.asarray(box['input_polygon'])[:, 0])) for box in result.boxes)
+    if flip:
+        assert centers[-1] == pytest.approx(outer, abs=2.)
+        assert centers[-1] - centers[-2] == pytest.approx(35., abs=2.)
+    else:
+        assert centers[0] == pytest.approx(height - 1 - outer, abs=2.)
+        assert centers[1] - centers[0] == pytest.approx(35., abs=2.)
+
+
+@pytest.mark.parametrize('use_fallback', [False, True])
+def test_count_retains_distant_sloped_papers_on_both_ends(use_fallback, monkeypatch):
+    if use_fallback:
+        from paper_counter.pipelines.regions_generic import pipeline
+        monkeypatch.setattr(pipeline, 'prepare_local_strip', lambda *args, **kwargs: None)
+
+    height, width, count, pitch = 2350, 230, 64, 7
+    y, x = np.ogrid[:height, :width]
+    across = x - (width - 1) / 2
+    distance = y - 700 - .021 * across
+    layer = np.rint(distance / pitch)
+    offset = distance - layer * pitch
+    image = 6 + 204 * ((0 <= layer) & (layer < count)) * np.exp(-.5 * (offset / 1.1)**2)
+    image += 190 * (abs(across - 30) < 9) * np.exp(-.5 * ((y - 106) / 1.2)**2)
+    image += 174 * (abs(across + 35) < 10) * np.exp(-.5 * ((y - 2090) / 1.2)**2)
+
+    detector = PaperDetector(recipe='regions_generic_v1')
+    empty_ends = detector.detect(np.rint(image).astype(np.uint8), orientation='keep')
+    assert empty_ends.count == count
+
+    for row, slope, strength in ((200, .20, 106), (1720, -.14, 125)):
+        image += strength * np.exp(-.5 * ((y - row - slope * across) / 1.35)**2)
+    result = detector.detect(np.rint(image).astype(np.uint8), orientation='keep')
+
+    assert result.count == count + 2
+    extremes = [np.mean(np.asarray(box['input_polygon']), axis=0) for box in (result.boxes[0], result.boxes[-1])]
+    for (x_center, y_center), (row, slope) in zip(extremes, ((200, .20), (1720, -.14))):
+        assert y_center == pytest.approx(row + slope * (x_center - width / 2), abs=2.5)
+    geometry = result.raw_result.debug_info['geometry_preprocessing']
+    evidence = geometry['outer_layer_crop_evidence']
+    assert evidence['full_axis_top_row'] < 220
+    assert evidence['full_axis_bottom_row'] > 1700
+
+
+def test_local_alignment_follows_different_slopes_in_one_stack(tmp_path):
+    y, x = np.mgrid[:1000, :400]
+    offset = x - 199.5
+    centers = np.arange(100, 820, 12)
+    image = np.full(y.shape, 16.)
+    for center in centers:
+        fraction = np.clip((center - 380) / 200, 0, 1)
+        slope = .28 * fraction**2 * (3 - 2*fraction)
+        edge = center + slope * offset + .00006 * fraction * offset**2
+        image += 135 * np.exp(-.5 * ((y - edge) / 1.8)**2)
+
+    result = PaperDetector(recipe='regions_generic_v1').detect(image.astype(np.uint8),
+                                                               orientation='keep', output_dir=tmp_path)
+    geometry = result.raw_result.debug_info['geometry_preprocessing']
+    assert geometry['rotation_degrees'] == 0.
+    assert result.count == len(centers)
+    outlines = np.array([box['input_outline'] for box in result.boxes])
+    n = outlines.shape[1] // 2
+    left, right = outlines[:, 0], outlines[:, n-1]
+    slopes = (right[:, 1] - left[:, 1]) / (right[:, 0] - left[:, 0])
+    assert np.max(abs(slopes[:10])) < .02
+    assert np.median(slopes[-10:]) == pytest.approx(.28, abs=.045)
+    assert np.all(outlines[:-1, n:, 1][:, ::-1] <= outlines[1:, :n, 1] + 1e-6)
+    saved = json.loads((tmp_path/'detection_boxes.json').read_text(encoding='utf-8'))['boxes']
+    assert saved[-1]['input_outline'] == result.boxes[-1]['input_outline']
+    assert saved[-1]['overlay_outline'][0][1] != saved[-1]['overlay_outline'][n-1][1]
+
+
+@pytest.mark.parametrize('depth,fraction,expected', [(10., .73, 32), (0., .73, 31), (18., .31, 31)])
+def test_close_papers_require_a_gray_seam_in_multiple_strips(depth, fraction, expected):
+    count, pitch, width = 32, 14, 225
+    y, x = np.mgrid[:(count + 4) * pitch, :width]
+    rows = y - .5 * np.sin(x / 50.)
+    centers = pitch * np.arange(2, count + 2)
+    pair = count // 2
+    seam = np.mean(centers[pair:pair + 2])
+    image = 24 + 127 * np.exp(-.5 * ((rows - seam) / 7)**4)
+    for center in np.delete(centers, [pair, pair + 1]):
+        image += 130 * np.exp(-.5 * ((rows - center) / 3.7)**2)
+    visible = (.08 <= x / width) & (x / width <= fraction)
+    image -= depth * visible * np.exp(-.5 * ((rows - seam) / .85)**2)
+    image += 2 * np.cos(x / 9) + np.random.default_rng(4).normal(0, .8, image.shape)
+
+    result = PaperDetector(recipe='regions_generic_v1').detect(np.rint(image).astype(np.uint8))
+    assert result.count == expected
+    region = result.raw_result.debug_info['region_detection']
+    splits = region['thickness_postprocess']['narrow_seam_splits']
+    if expected == count:
+        assert len(splits) == 1
+        assert len(splits[0]['strip_evidence']) == 2
+        recovered = [box for box in result.boxes if 'narrow_seam' in box['evidence']]
+        assert len(recovered) == 2
+        assert recovered[0]['detection_xyxy'][3] == recovered[1]['detection_xyxy'][1]
+        native_seam = np.mean(np.asarray(recovered[0]['input_polygon'])[2:, 1])
+        assert native_seam == pytest.approx(seam, abs=1.)
+    else:
+        assert splits == []
+
+
+@pytest.mark.parametrize('second_ridge', ['all_strips', 'split_proposals', 'two_strips'])
+def test_recover_off_center_seam_between_two_observed_faces(second_ridge):
+    from paper_counter.pipelines.regions_generic.narrow_seams import split_narrow_seams
+
+    spans = [(3, 16), (17, 28), (29, 41), (46, 65), (69, 82), (83, 96), (97, 110)]
+    unit_index = 3
+    all_strips = [0, 1, 2]
+    bands = [dict(center=48, source_strips=all_strips)]
+    if second_ridge == 'split_proposals':
+        bands.extend([dict(center=55, source_strips=[0]), dict(center=58, source_strips=[1, 2])])
+        lower_faces = [55, 58, 58]
+    else:
+        strips = [1, 2] if second_ridge == 'two_strips' else all_strips
+        bands.append(dict(center=57, source_strips=strips))
+        lower_faces = [57, 57, 57]
+    units = [dict(id=str(i), top=top, bottom=bottom, band_ids=[], thickness_inferred=False, evidence={})
+             for i, (top, bottom) in enumerate(spans)]
+    units[unit_index]['band_ids'] = list(range(len(bands)))
+
+    rows = np.arange(120)[:, None]
+    raw_signals = (22 + 70 * np.exp(-.5 * ((rows - 48) / 1.8)**2)
+                   + 195 * np.exp(-.5 * ((rows - lower_faces) / 2.5)**2))
+    raw = np.repeat(raw_signals, 30, axis=1)
+    observation = dict(raw_signals=raw_signals.T, weights=np.ones((3, 120)), bounds=[(0, 30), (30, 60), (60, 90)])
+    repaired, splits = split_narrow_seams(units, bands, observation, np.full(120, 13.),
+                                         raw=raw, valid=np.ones_like(raw, dtype=bool))
+
+    assert len(repaired) == len(units) + 1
+    assert len(splits) == 1 and splits[0]['cut_row'] == pytest.approx(51.5, abs=1.)
+    if second_ridge == 'two_strips':
+        assert [vote['strip'] for vote in splits[0]['strip_evidence']] == [1, 2]
+    assert repaired[unit_index]['band_ids'] == [0]
+    assert repaired[unit_index + 1]['band_ids'] == list(range(1, len(bands)))
+
+
+def test_broad_paper_face_with_no_seam_does_not_add_a_sheet():
+    count, pitch = 32, 14
+    y, x = np.mgrid[:(count + 6) * pitch, :225]
+    wide = count // 2
+    centers = pitch * np.arange(2, count + 2)
+    centers[:wide] -= 7
+    centers[wide + 1:] += 7
+    rows = y - .15 * np.cos(x / 50)
+    image = np.full(rows.shape, 24.)
+    for index, center in enumerate(centers):
+        spread = 5.5 if index == wide else 2.25
+        image += 147 * np.exp(-.5 * ((rows - center) / spread)**2)
+
+    result = PaperDetector(recipe='regions_generic_v1').detect(np.rint(image).astype(np.uint8), orientation='keep')
+
+    assert result.count == count
+    audit = result.raw_result.debug_info['region_detection']['thickness_postprocess']
+    assert len(audit['shared_source_merges']) == 1
+    assert audit['shared_source_merges'][0]['reason'] == 'unsupported_split_inside_observed_face'

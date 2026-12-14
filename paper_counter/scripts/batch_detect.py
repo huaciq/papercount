@@ -92,7 +92,8 @@ def run_one(item,output,rotate,full,ground_truth):
                                    env={**os.environ,'PYTHONIOENCODING':'utf-8'})
         if process.returncode:raise RuntimeError(f'CLI exit {process.returncode}; see audit/details/{key}/cli.log')
         d=json.loads((target/'debug_info.json').read_text(encoding='utf-8'))
-        algorithm=({'narrow_regions':'regions','corrugated_wave_projection':'projection'}.get(d['algorithm'],'tracks'))
+        algorithm = {'narrow_regions': 'regions', 'corrugated_wave_projection': 'projection',
+                     'nail_films': 'films'}.get(d['algorithm'], 'tracks')
         geometry={}
         if algorithm in {'regions','projection'}:
             boxes=json.loads((target/'detection_boxes.json').read_text(encoding='utf-8'))['boxes']

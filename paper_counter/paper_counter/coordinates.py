@@ -141,14 +141,20 @@ def transform_from_metadata(metadata: dict[str, Any]) -> OverlayTransform:
 def detection_to_original(x: float, y: float, rotation_ccw_degrees: int,
                           original_width: int, original_height: int,
                           geometry: dict | None = None) -> tuple[float, float]:
+    x, y = detection_points_to_original(x, y, rotation_ccw_degrees, original_width, geometry)
+    return float(x), float(y)
+
+
+def detection_points_to_original(x, y, rotation_ccw_degrees, original_width, geometry=None):
+    """Apply the same pixel-center transform to scalar or array coordinates."""
     if geometry is not None:
         matrix = geometry['detection_to_input']
         x, y = (matrix[0][0]*x+matrix[0][1]*y+matrix[0][2],
                 matrix[1][0]*x+matrix[1][1]*y+matrix[1][2])
     if rotation_ccw_degrees == 0:
-        return float(x), float(y)
+        return x, y
     if rotation_ccw_degrees == 90:
-        return float(original_width - 1 - y), float(x)
+        return original_width - 1 - y, x
     raise ValueError("Only 0 and 90 degree counter-clockwise mappings are supported")
 
 
@@ -169,5 +175,5 @@ def original_to_detection(x: float, y: float, rotation_ccw_degrees: int,
 __all__ = [
     "OverlayTransform", "preview_geometry", "build_render_metadata",
     "reconstruct_render_metadata", "transform_from_metadata",
-    "detection_to_original", "original_to_detection",
+    "detection_to_original", "detection_points_to_original", "original_to_detection",
 ]

@@ -68,6 +68,40 @@ def test_broad_background_glow_is_not_recovered_as_a_faint_outer_paper():
     assert not mask[:70].any()
 
 
+def test_faint_outer_papers_can_be_confirmed_in_order_from_the_stack():
+    raw = np.full((3, 240), 10.)
+    raw[:, 20:42] = 42
+    raw[:, 50:72] = 65
+    raw[:, 80:210] = 180
+    mask = np.zeros(240, bool)
+    mask[80:210] = True
+    core = mask.copy()
+    units = [dict(id='outer', top=20., bottom=42., band_ids=[0]),
+             dict(id='inner', top=50., bottom=72., band_ids=[1])]
+    bands = [dict(center=31., source_strips=[0, 1, 2]), dict(center=61., source_strips=[0, 1, 2])]
+    recovered = recover_peripheral_support(raw, units, bands, mask, core, 24)
+    assert [row['unit_id'] for row in recovered] == ['inner', 'outer']
+    assert mask[20:42].all() and mask[50:72].all()
+    assert not mask[42:50].any()
+
+
+@pytest.mark.parametrize('supported_strips', [1, 2])
+def test_detached_outer_paper_needs_two_observations_and_preserves_the_gap(supported_strips):
+    raw = np.full((3, 690), 8.)
+    raw[:, 540:670] = 180.
+    raw[:supported_strips, 87:100] = 53.
+    mask = np.zeros(raw.shape[1], bool)
+    mask[540:670] = True
+    units = [dict(id='outer', top=87., bottom=320., band_ids=[0])]
+    bands = [dict(top=87., bottom=100., center=93., source_strips=[0, 1, 2])]
+
+    recovered = recover_peripheral_support(raw, units, bands, mask, mask.copy(), 16.)
+
+    assert bool(recovered) == (supported_strips >= 2)
+    assert bool(mask[87:100].all()) == (supported_strips >= 2)
+    assert not mask[100:540].any()
+
+
 def test_exposed_face_fit_removes_halo_and_preserves_count_and_shared_cuts():
     raw=np.full(180,10.)
     raw[34:68]=180

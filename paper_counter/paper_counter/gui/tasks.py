@@ -21,7 +21,7 @@ from ..recipe import Recipe
 ALGORITHMS = {
     'tracks_existing_v1': '通用轨迹法',
     'regions_generic_v1': '通用框检测',
-    'nail_film_regions_v1': '美甲专用',
+    'nail_films_v2': '美甲专用',
     'corrugated_side_v2': '框瓦楞纸',
     'corrugated_wave_projection_strip_v2': '波浪瓦楞纸',
 }
@@ -33,12 +33,15 @@ STATUS_NAMES = {
     'ok': '完成',
     'review_required': '待复核',
     'insufficient_evidence': '证据不足',
+    'overexposed': '过曝重拍',
     'no_period': '周期不明确',
     'no_peaks': '未找到有效峰',
     'no_tracks': '未找到轨迹',
+    'no_periodic_signal': '未找到重复的薄膜亮线',
+    'no_films': '未找到薄膜叠层',
     'error': '失败',
 }
-UNIT_NAMES = {'paper_edge': '条纸边', 'optical_unit': '个可见结构', 'board': '张纸板'}
+UNIT_NAMES = {'paper_edge': '条纸边', 'optical_unit': '个可见结构', 'board': '张纸板', 'film': '层薄膜'}
 
 
 @dataclass(frozen=True)
@@ -76,12 +79,22 @@ class Mark:
     review: bool = False
 
 
+def display_measurement(result: DetectionResult) -> tuple[str, int | None]:
+    """Keep invalid camera frames out of the count and reference difference."""
+    if result.status == 'insufficient_evidence' and result.raw_result.debug_info.get(
+            'region_detection', {}).get('overexposed'):
+        return 'overexposed', None
+    return result.status, result.count
+
+
 def original_marks(result: DetectionResult) -> tuple[Mark, ...]:
-    marks = [Mark(box['number'], tuple((x, y) for x, y in box['input_polygon']), closed=True,
+    marks = [Mark(box['number'], tuple((x, y) for x, y in box.get('input_outline', box['input_polygon'])), closed=True,
                   review=box.get('instance_state') == 'uncertain' or box.get('thickness_inferred', False))
              for box in result.boxes if box.get('input_polygon')]
     marks.extend(Mark(track['number'], tuple((obs['input_x'], obs['input_y']) for obs in track['observations']))
                  for track in result.tracks if track['observations'])
+    marks.extend(Mark(film['number'], ((film['input_x'], film['input_y']),), review=film['evidence'] < 0.6)
+                 for film in result.films)
     return tuple(marks)
 
 
@@ -182,7 +195,8 @@ class DetectionJob(QtCore.QThread):
             output = directory
         except Exception as error:
             output_error = str(error)
-        return ImageResult(path, self.settings, elapsed, result.status, count=result.count,
+        status, count = display_measurement(result)
+        return ImageResult(path, self.settings, elapsed, status, count=count,
                            count_unit=result.count_unit, confidence=result.confidence,
                            warnings=tuple(result.warnings), output_error=output_error, marks=marks,
                            output=output, full_debug=self.full_debug,

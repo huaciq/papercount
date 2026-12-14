@@ -313,6 +313,12 @@ class CounterConfig:
     display_max_height: int = 4000
     display_max_width: int = 1600
     debug_chunk_rows: int = 1024
+    film_orientation: str = 'auto'
+    film_min_pitch: float = 25.0
+    film_max_pitch: float = 150.0
+    film_paths: int = 7
+    film_trust: float = 0.6
+    film_irregular_ok: float = 0.75
 
     def __post_init__(self, mixed_spacing_prior_weight=.12, regular_gap_multiple_tolerance=.25,
                       raw_mask_brightness_k=4.,raw_mask_close_ratio=2.,raw_mask_min_active_ratio=.005,
@@ -329,8 +335,19 @@ class CounterConfig:
                 raise ValueError(f"{name} must be a nonnegative integer")
             if kind is float and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
                 raise ValueError(f"{name} must be finite and nonnegative")
-        if self.algorithm not in {"tracks", "regions"}:
-            raise ValueError("algorithm must be tracks or regions; legacy and narrow were removed")
+        if self.algorithm not in {'tracks', 'regions', 'films'}:
+            raise ValueError('algorithm must be tracks or regions, or films for nail carrier films')
+        if self.algorithm == 'films':
+            if self.film_orientation not in ('auto', 'vertical', 'horizontal'):
+                raise ValueError('film_orientation must be auto, vertical or horizontal')
+            if not 4 <= self.film_min_pitch < self.film_max_pitch:
+                raise ValueError('film pitch range must satisfy 4 <= film_min_pitch < film_max_pitch')
+            if self.film_paths < 1:
+                raise ValueError('film_paths must be at least 1')
+            if not 0 <= self.film_trust <= 1:
+                raise ValueError('film_trust must be in [0,1]')
+            if self.auto_geometry_enabled or self.roi is not None:
+                raise ValueError('films uses its own orientation and sampling; set auto_geometry_enabled: false and roi: null')
         if self.auto_geometry_enabled and (self.algorithm not in {'tracks','regions'} or self.roi is not None):
             raise ValueError('auto_geometry_enabled requires tracks/regions and automatic ROI (roi: null)')
         if self.tracks_preprocessing_enabled and self.algorithm != 'tracks':

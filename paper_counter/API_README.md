@@ -45,12 +45,13 @@ result2 = detector.detect("另一张.bmp", rotate_ccw=True, output_dir="result/s
 
 ## 算法与材料策略
 
-旧平铺配置保留 `tracks` 与 `regions`，新的波浪投影通过独立配方选择：
+平铺配置支持 `tracks`、`regions` 和 `films`。材料专用算法也可按配方选择。
 
 ```python
 tracks = PaperDetector(preset="tracks")
 corrugated = PaperDetector(recipe="corrugated_side_v2")
 projection = PaperDetector(recipe="corrugated_wave_projection_strip_v2")
+nails = PaperDetector(recipe="nail_films_v2")
 regions = PaperDetector(preset="regions")
 result = regions.detect("图片.bmp", output_dir="output/regions")
 print(result.count, result.boxes)
@@ -69,6 +70,8 @@ result = preprocessed.detect("图片.bmp", rotate_ccw=True)
 `result.to_dict()["wave_projection"]` 中的分组候选、条件范围及未归属芯层；`result.core_layers` 提供原图芯层范围。
 每张固定为双瓦/三瓦时，应通过配方的 `parameters.grouping.flute_layers_per_board` 指定 2/3；
 材料未知时保留自动模式。完整示例与输出语义见 [波浪投影说明](docs/CORRUGATED_PROJECTION.md)。
+
+美甲配方以薄膜层数计数，也可用 `preset="nail_films"` 或 `config="configs/nail_films.yaml"`。`result.films` 和 `result.to_dict()["films"]` 给出每层薄膜在采样带上的交点与证据分数。指定 `output_dir` 后会生成 `film_detections.json` 和带采样带的 `result_overlay.png`。
 
 ## 配置版本
 

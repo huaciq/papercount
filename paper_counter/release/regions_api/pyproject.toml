@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paper-regions-counter"
+version = "0.6.0"
+description = "Generic paper layer detection with local strip deskew and original-image boxes"
+readme = "API_README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.23",
+    "opencv-python>=4.5,<5",
+    "scipy>=1.9",
+    "matplotlib>=3.6",
+    "PyYAML>=6.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["paper_regions_counter*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"paper_regions_counter._engine" = ["recipes/materials/*.yaml", "recipes/capture/*.yaml"]

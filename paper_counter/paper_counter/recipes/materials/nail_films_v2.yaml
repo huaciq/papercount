@@ -1,0 +1,8 @@
+schema_version: 1
+recipe_id: nail_films_v2
+pipeline: nail_films_v2
+material_family: nail_film
+count_unit: film
+capture_profile: unspecified_v1
+runtime:
+  export: compact

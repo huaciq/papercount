@@ -6,6 +6,7 @@ measured two-lobe region can become a counted box. Unmatched lobes remain
 unresolved; there is no local fallback to counting a single lobe as a sheet.
 """
 from __future__ import annotations
+from bisect import bisect_left, bisect_right
 import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter1d,median_filter,maximum_filter1d,minimum_filter1d
@@ -51,11 +52,29 @@ def vertical_iou(a,b):
 
 def region_nms(candidates,threshold=.65):
     """Remove duplicate regions, not two different lobes of a structure."""
-    kept=[];suppressed=[]
-    for item in sorted(candidates,key=lambda c:(-c['score'],c['top'],c['bottom'])):
-        owner=next((k for k in kept if vertical_iou(item,k)>threshold),None)
-        if owner is None:kept.append(item)
-        else:suppressed.append(dict(candidate=item['id'],owner=owner['id'],reason='duplicate_region_iou'))
+    ordered = sorted(candidates, key=lambda c: (-c['score'], c['top'], c['bottom']))
+    max_height = max((c['bottom'] - c['top'] for c in ordered), default=0.)
+    kept, suppressed = [], []
+    starts, ranks = [], []
+    for item in ordered:
+        # Disjoint bands have zero IoU. Search by row, then keep score-order
+        # ownership when more than one accepted band can suppress a proposal.
+        lo, hi = 0, len(starts)
+        if threshold > 0:
+            height = item['bottom'] - item['top']
+            # A much taller band cannot reach this IoU even if it contains
+            # the entire proposal.
+            largest_overlap = min(max_height, height / threshold)
+            lo = bisect_left(starts, item['top'] - largest_overlap)
+            hi = bisect_left(starts, item['bottom'], lo)
+        owner = min((i for i in ranks[lo:hi] if vertical_iou(item, kept[i]) > threshold), default=None)
+        if owner is None:
+            index = bisect_right(starts, item['top'])
+            starts.insert(index, item['top'])
+            ranks.insert(index, len(kept))
+            kept.append(item)
+        else:
+            suppressed.append(dict(candidate=item['id'], owner=kept[owner]['id'], reason='duplicate_region_iou'))
     return sorted(kept,key=lambda c:c['top']),suppressed
 
 
@@ -76,79 +95,94 @@ def select_nonconflicting(candidates):
     return sorted(solutions[-1],key=lambda c:c['top'])
 
 
-def extract_bands(aligned,raw,valid,max_period):
+def _append_band_proposals(proposals, aligned, raw, valid, scale, raw_floor,
+                           signal, threshold, noise_floor, sigma, source):
+    peaks, props = find_peaks(signal, prominence=threshold, distance=2)
+    widths, _, lefts, rights = peak_widths(signal, peaks, rel_height=.65)
+    usable = widths >= .7
+    peaks, lefts, rights = peaks[usable], lefts[usable], rights[usable]
+    prominences = props['prominences'][usable]
+    height, width = aligned.shape
+    columns = np.arange(width)
+    tops = np.maximum(0, np.floor(lefts).astype(int))
+    bottoms = np.minimum(height - 1, np.ceil(rights).astype(int))
+    radius = np.clip((bottoms - tops) // 2, 1, max(1, int(.2 * scale)))
+    first = np.maximum(tops, peaks - radius)
+    last = np.minimum(bottoms, peaks + radius)
+    # Validate a batch of nearby rows against each band's own flanks.
+    # Repeating the end row pads shorter windows without changing argmax.
+    for start in range(0, len(peaks), 128):
+        batch = slice(start, start + 128)
+        lo, hi = first[batch, None], last[batch, None]
+        rows = np.minimum(lo + np.arange(int(np.max(hi - lo)) + 1), hi)
+        peak_rows = lo + np.argmax(aligned[rows], axis=1)
+        flank_left = np.maximum(0, np.minimum(peak_rows - 1, tops[batch, None]))
+        flank_right = np.minimum(height - 1, np.maximum(peak_rows + 1, bottoms[batch, None]))
+        peak_raw = raw[peak_rows, columns]
+        contrast = peak_raw - np.maximum(raw[flank_left, columns], raw[flank_right, columns])
+        observed = (contrast > 1.) & (peak_raw > raw_floor) & valid[peak_rows, columns]
+        coverage = observed.mean(axis=1)
+        for k in np.flatnonzero(coverage >= .3):
+            i = start + k
+            peak, prominence = peaks[i], prominences[i]
+            score = coverage[k] * np.log1p(prominence / noise_floor[peak])
+            proposals.append(dict(id=f'band_proposal_{len(proposals)}', top=float(lefts[i]), bottom=float(rights[i]),
+                                  center=float(peak), prominence=float(prominence), coverage=float(coverage[k]),
+                                  score=float(score), scale=float(sigma), signal_source=source))
+
+
+def extract_bands(aligned,raw,valid,max_period,*,raw_profile=None,raw_floor=None):
     """Multiscale gray-ridge proposals, validated by real column contrast."""
-    h,w=aligned.shape;profile=trim_mean(aligned,.1,axis=1).astype(np.float32)
+    profile=trim_mean(aligned,.1,axis=1).astype(np.float32)
     centered=profile-gaussian_filter1d(profile,15.)
     pitch,strength,_=estimate_period(centered,3,max_period,.12,.45)
     scale=pitch or 14.
     window=max(15,int(6*scale)|1)
     amplitude=maximum_filter1d(profile,window)-minimum_filter1d(profile,window)
     noise=1.4826*median_filter(np.abs(profile-gaussian_filter1d(profile,.65)),size=window)
-    raw_background=float(np.percentile(raw,2))
-    raw_floor=raw_background+max(2.,.03*float(np.percentile(raw,95)-raw_background))
-    columns=np.arange(w);proposals=[]
+    if raw_floor is None:
+        raw_background, raw_high = np.percentile(raw, [2, 95])
+        raw_floor = float(raw_background) + max(2., .03 * float(raw_high - raw_background))
+    proposals = []
+    threshold = np.maximum(1.5, np.maximum(2.5 * noise, .1 * amplitude))
+    noise_floor = np.maximum(1.5, noise)
     for sigma in (.45,.8,1.2):
         signal=gaussian_filter1d(profile,sigma)
-        peaks,props=find_peaks(signal,prominence=np.maximum(1.5,np.maximum(2.5*noise,.1*amplitude)),distance=2)
-        widths,_,lefts,rights=peak_widths(signal,peaks,rel_height=.65)
-        for index,(peak,left,right,width,prom) in enumerate(zip(peaks,lefts,rights,widths,props['prominences'])):
-            if width<.7:continue
-            # Only compare to this band's flanks; a neighboring bright band
-            # must not turn a real bright-dark-bright structure into a failure.
-            a=max(0,int(np.floor(left)));b=min(h-1,int(np.ceil(right)))
-            radius=max(1,min(int(.2*scale),max(1,(b-a)//2)))
-            lo=max(a,int(peak)-radius);hi=min(b,int(peak)+radius)
-            rows=lo+np.argmax(aligned[lo:hi+1],axis=0)
-            left_row=np.maximum(0,np.minimum(rows-1,a));right_row=np.minimum(h-1,np.maximum(rows+1,b))
-            contrast=raw[rows,columns]-np.maximum(raw[left_row,columns],raw[right_row,columns])
-            observed=(contrast>1.0)&(raw[rows,columns]>raw_floor)&valid[rows,columns]
-            coverage=float(observed.mean())
-            if coverage<.3:continue
-            proposals.append(dict(id=f'band_proposal_{len(proposals)}',top=float(left),bottom=float(right),
-                center=float(peak),prominence=float(prom),coverage=coverage,
-                score=float(coverage*np.log1p(prom/max(1.5,noise[peak]))),scale=float(sigma),
-                signal_source='normalized_gray'))
+        _append_band_proposals(proposals, aligned, raw, valid, scale, raw_floor,
+                               signal, threshold, noise_floor, sigma, 'normalized_gray')
 
     # The normalized image is good at suppressing illumination, but it can
     # flatten a genuinely bright paper face when the surrounding texture is
     # also bright.  Add a second proposal channel from raw local contrast.
     # Raw candidates still pass the same original-gray column test, so this
     # channel can recover a missed sheet without turning texture into a count.
-    raw_profile=trim_mean(raw,.1,axis=1).astype(np.float32)
+    if raw_profile is None:
+        raw_profile=trim_mean(raw,.1,axis=1).astype(np.float32)
     raw_scale=max(8.,1.5*scale)
     raw_centered=raw_profile-gaussian_filter1d(raw_profile,raw_scale)
     raw_noise=max(.25,1.4826*float(np.median(np.abs(
         raw_centered-gaussian_filter1d(raw_centered,1.0)))))
     raw_amplitude=maximum_filter1d(raw_profile,window)-minimum_filter1d(raw_profile,window)
+    threshold = np.maximum(1., np.maximum(2. * raw_noise, .06 * raw_amplitude))
+    noise_floor = np.full(len(profile), max(1., raw_noise))
     for sigma in (.6,1.0):
         signal=gaussian_filter1d(raw_centered,sigma)
-        threshold=np.maximum(1.0,np.maximum(2.0*raw_noise,.06*raw_amplitude))
-        peaks,props=find_peaks(signal,prominence=threshold,distance=2)
-        widths,_,lefts,rights=peak_widths(signal,peaks,rel_height=.65)
-        for peak,left,right,width,prom in zip(peaks,lefts,rights,widths,props['prominences']):
-            if width<.7:continue
-            a=max(0,int(np.floor(left)));b=min(h-1,int(np.ceil(right)))
-            radius=max(1,min(int(.2*scale),max(1,(b-a)//2)))
-            lo=max(a,int(peak)-radius);hi=min(b,int(peak)+radius)
-            rows=lo+np.argmax(aligned[lo:hi+1],axis=0)
-            left_row=np.maximum(0,np.minimum(rows-1,a));right_row=np.minimum(h-1,np.maximum(rows+1,b))
-            contrast=raw[rows,columns]-np.maximum(raw[left_row,columns],raw[right_row,columns])
-            observed=(contrast>1.0)&(raw[rows,columns]>raw_floor)&valid[rows,columns]
-            coverage=float(observed.mean())
-            if coverage<.3:continue
-            proposals.append(dict(id=f'band_proposal_{len(proposals)}',top=float(left),bottom=float(right),
-                center=float(peak),prominence=float(prom),coverage=coverage,
-                score=float(coverage*np.log1p(prom/max(1.0,raw_noise))),scale=float(sigma),
-                signal_source='raw_local_contrast'))
+        _append_band_proposals(proposals, aligned, raw, valid, scale, raw_floor,
+                               signal, threshold, noise_floor, sigma, 'raw_local_contrast')
     bands,suppressed=region_nms(proposals,.55)
     # Different widths around the same gray maximum can have small IoU. They
     # still describe one band and must not later form a false two-lobe unit.
-    unique=[]
+    centers, unique = [], []
     for band in sorted(bands,key=lambda c:-c['score']):
-        if not any(abs(band['center']-q['center'])<max(1.5,.18*min(band['bottom']-band['top'],q['bottom']-q['top'])) for q in unique):
-            unique.append(band)
-    bands=sorted(unique,key=lambda c:c['center'])
+        center, height = band['center'], band['bottom'] - band['top']
+        gate = max(1.5, .18 * height)
+        lo, hi = bisect_left(centers, center - gate), bisect_right(centers, center + gate)
+        if not any(abs(center - q['center']) < max(1.5, .18 * min(height, q['bottom'] - q['top']))
+                   for q in unique[lo:hi]):
+            index = bisect_right(centers, center)
+            centers.insert(index, center)
+            unique.insert(index, band)
+    bands = unique
     for i,band in enumerate(bands):band.update(id=f'band_{i:05d}',index=i)
     return bands,profile,pitch,float(strength),suppressed
 
@@ -163,8 +197,10 @@ def complete_regions(bands,profile,raw,structure,pitch):
     distances=np.diff([b['center'] for b in bands])
     # Learn the shorter recurring lobe separation without assuming that every
     # pair of adjacent bands belongs together. Large background gaps can be skipped.
-    ordinary=distances[(distances>=2)&(distances<=np.percentile(distances,75))]
+    short_gap, long_gap = np.percentile(distances, [25, 75])
+    ordinary=distances[(distances>=2)&(distances<=long_gap)]
     inner=float(np.median(ordinary)) if len(ordinary) else float(np.median(distances))
+    median_width=float(np.median([q['bottom']-q['top'] for q in bands]))
     candidates=[]
     for i,(left,right) in enumerate(zip(bands,bands[1:])):
         distance=right['center']-left['center']
@@ -180,7 +216,6 @@ def complete_regions(bands,profile,raw,structure,pitch):
         support=float(np.mean((np.minimum(ra,rb)-rv)>1.))
         if support<.25:continue
         inner_gap=max(0.,right['top']-left['bottom'])
-        median_width=float(np.median([q['bottom']-q['top'] for q in bands]))
         # Explicitly refuse a large empty interval between two isolated sheets.
         if inner_gap>max(8.,6*median_width):continue
         balance=min(left['prominence'],right['prominence'])/max(left['prominence'],right['prominence'])
@@ -193,7 +228,7 @@ def complete_regions(bands,profile,raw,structure,pitch):
                 measured_lobe_distance=distance,learned_inner_distance=inner)))
     # Near-equal alternating gaps cannot establish which lobe belongs to which
     # physical paper. Report that ambiguity instead of inventing an identity.
-    spread=float(np.percentile(distances,75)-np.percentile(distances,25))/max(inner,1.)
+    spread=float(long_gap-short_gap)/max(inner,1.)
     phase_model=score_pair_phase(candidates,bands,profile,raw)
     return candidates,dict(learned_inner_distance=inner,ambiguous_pair_phase=spread<.18,
         pair_phase_model=phase_model,
@@ -239,15 +274,34 @@ def infer_structure(bands,requested):
         note='Equal-spaced identical lobes cannot establish physical sheet identity; explicit unit remains available.')
 
 
-def run_region_stages(image,cfg,segmenter,semantic_warnings,validator):
+def run_region_stages(image,cfg,segmenter,semantic_warnings,validator,*,executor=None,local_alignment=False,
+                      varying_tilt=False):
     gray=to_gray(image);h,w=gray.shape
     if h<8 or w<16:raise ValueError('Region detection needs at least 8 rows and 16 columns')
     raw=gray.astype(np.float32)*(255./np.iinfo(gray.dtype).max)
-    normalized=normalize_illumination(gray,cfg.illumination_sigma,cfg.epsilon)
-    mapping,xs,valid=align_columns(raw)
-    aligned=cv2.remap(normalized,xs,mapping,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REFLECT_101)
-    aligned_raw=cv2.remap(raw,xs,mapping,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REFLECT_101)
-    bands,profile,pitch,strength,band_nms=extract_bands(aligned,aligned_raw,valid,cfg.max_period)
+    preserve_local_motion = local_alignment and varying_tilt
+    if executor is None:
+        normalized = normalize_illumination(gray, cfg.illumination_sigma, cfg.epsilon)
+        mapping, xs, valid = align_columns(raw, preserve_local_motion=preserve_local_motion)
+    else:
+        alignment = executor.submit(align_columns, raw, preserve_local_motion=preserve_local_motion)
+        normalized = normalize_illumination(gray, cfg.illumination_sigma, cfg.epsilon)
+        mapping, xs, valid = alignment.result()
+    # At bends, the local map can leave the captured strip by a full layer.
+    # Do not mirror an exposed outer face into that unsampled area.
+    border = cv2.BORDER_CONSTANT if preserve_local_motion else cv2.BORDER_REFLECT_101
+    aligned=cv2.remap(normalized,xs,mapping,cv2.INTER_LINEAR,borderMode=border)
+    aligned_raw=cv2.remap(raw,xs,mapping,cv2.INTER_LINEAR,borderMode=border)
+    if preserve_local_motion:
+        aligned[~valid] = aligned_raw[~valid] = 0.
+    strip_observation = None
+    if executor is not None and cfg.region_signal_mode == 'three_strip':
+        from ..region_joint import observe_strips
+        whole = executor.submit(extract_bands, aligned, aligned_raw, valid, cfg.max_period)
+        strip_observation = observe_strips(aligned, aligned_raw, valid, cfg.max_period, extract_bands, executor=executor)
+        bands, profile, pitch, strength, band_nms = whole.result()
+    else:
+        bands,profile,pitch,strength,band_nms=extract_bands(aligned,aligned_raw,valid,cfg.max_period)
 
     # ========== ADAPTIVE: NARROW GAP DETECTION AND BAND SPLITTING ==========
     adaptive_split_debug = {'enabled': False}
@@ -275,7 +329,9 @@ def run_region_stages(image,cfg,segmenter,semantic_warnings,validator):
         from ..region_joint import observe_strips,select_units,joint_boundaries
         # The whole-width profile defines only the run-wide structure grammar.
         # Detection evidence is retained independently in all three strips.
-        bands,profile,observation=observe_strips(aligned,aligned_raw,valid,cfg.max_period,extract_bands)
+        if strip_observation is None:
+            strip_observation=observe_strips(aligned,aligned_raw,valid,cfg.max_period,extract_bands)
+        bands,profile,observation=strip_observation
         bands,boundary_review=limit_to_observed_neighbors(bands,profile)
     thickness_review=[]
     if structure=='single_bright' and observation is None:
@@ -283,18 +339,26 @@ def run_region_stages(image,cfg,segmenter,semantic_warnings,validator):
     validation_raw=aligned_raw
     if observation is not None:
         active=[(a,b) for k,(a,b) in enumerate(observation['bounds']) if np.mean(observation['weights'][k])>.03]
-        if active:validation_raw=np.concatenate([aligned_raw[:,a:b] for a,b in active],axis=1)
+        if active and len(active) < len(observation['bounds']):
+            validation_raw = np.concatenate([aligned_raw[:,a:b] for a,b in active], axis=1)
         observation['inactive_strips_do_not_vote_against_body']=True
     # Evaluate the alternative two-lobe interpretation once for the global
     # scale decision.  It is evidence only; the requested image-wide grammar
     # still determines the actual proposals.
     pair_evidence_score=None
+    paired = None
+    pair_job = None
     if cfg.region_structure=='auto' and len(bands)>=4:
-        pair_candidates,_=complete_regions(bands,profile,validation_raw,'double_bright',pitch)
-        if pair_candidates:
-            pair_evidence_score=float(np.median([c['score'] for c in pair_candidates]))
-    candidates,identity=complete_regions(bands,profile,validation_raw,structure,pitch)
-    identity['pair_evidence_score']=pair_evidence_score
+        if structure == 'single_bright' and executor is not None:
+            pair_job = executor.submit(complete_regions, bands, profile, validation_raw, 'double_bright', pitch)
+        else:
+            paired = complete_regions(bands,profile,validation_raw,'double_bright',pitch)
+    if paired is not None and structure == 'double_bright':
+        candidates, identity = paired
+    else:
+        candidates,identity=complete_regions(bands,profile,validation_raw,structure,pitch)
+    # Joint body selection annotates proposal dictionaries, but reads the
+    # bands and profiles shared with the alternative interpretation.
     identity['structure_selection']=selection
     eligible=[c for c in candidates if not c.get('phase_rejected',False)]
     if observation is not None:
@@ -319,11 +383,21 @@ def run_region_stages(image,cfg,segmenter,semantic_warnings,validator):
     else:
         selected=select_nonconflicting(proposals)
         initial_selected_count = len(selected)
+    if pair_job is not None:
+        paired = pair_job.result()
+    if paired is not None and paired[0]:
+        pair_evidence_score = float(np.median([candidate['score'] for candidate in paired[0]]))
+    identity['pair_evidence_score'] = pair_evidence_score
     evidence=OpticalRegionEvidence(selected,bands,observation,proposals,pitch,pair_evidence_score,
         structure,identity,aligned_raw,valid)
     decision=segmenter(evidence)
     selected,structure,thickness_postprocess=decision.units,decision.structure,decision.audit
     used={i for q in selected for i in q['band_ids']}
+    if observation is not None:
+        columns = [(a + b - 1) // 2 for a, b in observation['bounds']]
+        cuts = np.asarray([(unit['top'], unit['bottom']) for unit in selected]).reshape(-1, 2)
+        rows = np.arange(h)
+        sampled_boundaries = np.stack([np.interp(cuts, rows, mapping[:, x]) for x in columns], axis=-1)
     boxes=[]
     for i,unit in enumerate(selected):
         top=max(0,int(np.floor(unit['top'])));bottom=min(h-1,int(np.ceil(unit['bottom'])))
@@ -342,16 +416,14 @@ def run_region_stages(image,cfg,segmenter,semantic_warnings,validator):
             physical_sheet_identity='thickness_inferred' if unit.get('thickness_inferred',False) else 'unverified',
             thickness_inferred=bool(unit.get('thickness_inferred',False)),partial=False))
         if observation is not None:
-            columns=[(a+b-1)//2 for a,b in observation['bounds']]
-            boxes[-1]['boundary_samples']={name:[dict(x=int(x),y=float(np.interp(row,np.arange(h),mapping[:,x]))) for x in columns]
-                for name,row in [('top',unit['top']),('bottom',unit['bottom'])]}
+            boxes[-1]['boundary_samples'] = {
+                name: [dict(x=int(x), y=float(y)) for x, y in zip(columns, boundary)]
+                for name, boundary in zip(('top', 'bottom'), sampled_boundaries[i])
+            }
             boxes[-1]['rectangle_interpretation']='shared_horizontal_body_sections; curved boundaries stored separately'
 
-    # ========== ADAPTIVE: ADJUST BOX BOUNDARIES FOR TILT ==========
-    # DISABLED: Caused overlapping boxes issues
-    # TODO: Need better non-overlapping constraint enforcement
-    adaptive_tilt_debug = {'enabled': False, 'reason': 'disabled_due_to_overlap_issues'}
-    # ========== END ADAPTIVE TILT ADJUSTMENT ==========
+    adaptive_tilt_debug = {'enabled': local_alignment, 'method': 'ordered_tangent_alignment',
+                           'preserve_local_motion': preserve_local_motion}
 
     if observation is not None:
         assert all(a['detection_xyxy'][3]<=b['detection_xyxy'][1]+1e-8 for a,b in zip(boxes,boxes[1:]))
@@ -387,7 +459,7 @@ def run_region_stages(image,cfg,segmenter,semantic_warnings,validator):
         mean_peak_spacing=float(np.mean(np.diff(centers))) if len(centers)>1 else None,
         raw_candidate_count=len(candidates),polarity_scores={p:dict(score=strength) for p in ('positive','negative')},
         adaptive_narrow_gap_splitting=adaptive_split_debug,
-        adaptive_tilt_adjustment=adaptive_tilt_debug,
+        adaptive_tilt_adjustment=adaptive_tilt_debug, local_boundary_alignment=local_alignment,
         region_detection=dict(unit=unit_label,unit_locked_for_image=True,structure=structure,requested_structure=cfg.region_structure,
             count_source='selected_complete_region_boxes',identity=identity,bands=bands,candidates=candidates,
             thickness_review=thickness_review,

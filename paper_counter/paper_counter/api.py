@@ -38,6 +38,11 @@ class DetectionResult:
     resolved_recipe: dict[str,Any] = field(default_factory=dict)
     instances: list[PaperInstance] = field(default_factory=list)
 
+    @property
+    def usable_count(self) -> int | None:
+        """Return no reading if the image provides insufficient evidence."""
+        return None if self.status == 'insufficient_evidence' else self.count
+
     def to_dict(self) -> dict[str, Any]:
         """JSON-compatible summary, excluding internal image and signal arrays."""
         data = {
@@ -58,6 +63,8 @@ class DetectionResult:
         if self.raw_result.debug_info.get('algorithm')=='corrugated_wave_projection':
             from .pipelines.corrugated_projection.output import public_summary
             data['wave_projection']=public_summary(self.raw_result)
+        if self.raw_result.debug_info.get('algorithm') == 'nail_films':
+            data['films'] = self.films
         if 'input_orientation' in self.raw_result.debug_info:
             data['input_orientation'] = self.raw_result.debug_info['input_orientation']
         return deepcopy(data)
@@ -68,6 +75,14 @@ class DetectionResult:
             return []
         from .pipelines.corrugated_projection.output import core_coordinates
         return core_coordinates(self.raw_result)
+
+    @property
+    def films(self) -> list[dict[str, Any]]:
+        """Counted film crossings in the original image."""
+        if self.raw_result.debug_info.get('algorithm') != 'nail_films':
+            return []
+        from .film_output import film_coordinates
+        return film_coordinates(self.raw_result)
 
 
 class PaperDetector:
@@ -91,9 +106,10 @@ class PaperDetector:
             preset='paper_layers_v4' if preset is None else preset
             filenames = {"tracks": "default.yaml", "regions": "regions.yaml",
                          "paper_layers_v4": "paper_layers_v4.yaml", "e3_3": "default.yaml",
-                         "tracks_preprocessed": "tracks_preprocessed.yaml", "corrugated": "corrugated.yaml"}
+                         "tracks_preprocessed": "tracks_preprocessed.yaml", "corrugated": "corrugated.yaml",
+                         "nail_films": "nail_films.yaml"}
             if preset not in filenames:
-                raise ValueError(f"Unknown preset: {preset!r}; choose tracks, tracks_preprocessed, regions, corrugated, paper_layers_v4 or e3_3")
+                raise ValueError(f"Unknown preset: {preset!r}; choose {', '.join(filenames)}")
             self.config = CounterConfig.from_yaml(Path(__file__).parent / "presets" / filenames[preset])
             self.preset = preset
             self.recipe=Recipe.from_legacy(self.config,recipe_id=f'preset_{preset}')
@@ -159,6 +175,8 @@ class PaperDetector:
         if orientation is not None:
             geometry = raw.debug_info.get('geometry_preprocessing') or {}
             native_axis = geometry.get('axis_estimation') or {}
+            if raw.debug_info.get('algorithm') == 'nail_films':
+                native_axis = raw.debug_info['orientation']
             native_rotation = geometry.get('coarse_rotation_ccw_degrees', native_axis.get('chosen_ccw_degrees', 0))
             raw.debug_info['input_orientation'] = {
                 'mode': orientation,
@@ -189,7 +207,7 @@ class PaperDetector:
         result.recipe_id=active_recipe.recipe_id
         result.count_unit=active_recipe.count_unit
         result.resolved_recipe=active_recipe.to_dict()
-        result.instances=counted_instances(result.count,result.count_unit,result.boxes,result.tracks)
+        result.instances=counted_instances(result.count,result.count_unit,result.boxes,result.tracks,films=result.films)
         if output_dir is not None:
             from .compact_output import save_compact
             from .visualization import save_debug
