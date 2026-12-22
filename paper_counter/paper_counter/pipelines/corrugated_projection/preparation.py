@@ -43,29 +43,41 @@ def prepare(image, parameters, *, auto_quarter_turn=True):
         if auto_quarter_turn:
             quarter, axis = estimate_quarter_turn(gray8)
         if quarter:
-            oriented = np.rot90(gray8).copy()
+            oriented = cv2.rotate(gray8, cv2.ROTATE_90_COUNTERCLOCKWISE)
             coarse = np.array([[0., 1., 0.], [-1., 0., w-1.], [0., 0., 1.]])
         (x1, y1, x2, y2), located = stack_bounds(oriented, strict=True)
         if located:
             pad = parameters.padding_px
             x1, y1 = max(0, x1-pad), max(0, y1-pad)
             x2, y2 = min(oriented.shape[1], x2+pad), min(oriented.shape[0], y2+pad)
-            angle, angle_info = estimate_angle(oriented[y1:y2, x1:x2], bounded_analysis=True)
+            # Bound only the Hough search. The line endpoint coordinates
+            # still give sub-bin angles. Sample the native image below.
+            roi = oriented[y1:y2, x1:x2]
+            if parameters.fast_deskew:
+                angle, angle_info = estimate_angle(roi, bounded_analysis=True,
+                                                   analysis_limit=768, angle_bins=360)
+                angle_info.update(analysis_limit_px=768, angle_step_degrees=.5)
+            else:
+                angle, angle_info = estimate_angle(roi, bounded_analysis=True)
             if abs(angle) < .25:
                 angle = 0.
     rotation, shape = rotation_matrix(x2-x1, y2-y1, angle)
     matrix = rotation @ np.array([[1., 0., -x1], [0., 1., -y1], [0., 0., 1.]]) @ coarse
     refine = parameters.refine_stack_crop and located
     if refine:
-        native_oriented = np.rot90(gray) if quarter else gray
+        native_oriented = oriented if gray.dtype == np.uint8 else (np.rot90(gray) if quarter else gray)
         source = native_oriented[y1:y2, x1:x2]
         sampling = rotation
     else:
         source, sampling = gray, matrix
-    prepared = cv2.warpAffine(source, sampling[:2], shape, flags=cv2.INTER_LINEAR,
-                              borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-    valid = cv2.warpAffine(np.ones(source.shape, np.uint8), sampling[:2], shape,
-                           flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
+    if refine and angle == 0.:
+        prepared = source.copy()
+        valid = np.ones(source.shape, bool)
+    else:
+        prepared = cv2.warpAffine(source, sampling[:2], shape, flags=cv2.INTER_LINEAR,
+                                  borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        valid = cv2.warpAffine(np.ones(source.shape, np.uint8), sampling[:2], shape,
+                               flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
     deskewed_height, deskewed_width = prepared.shape
     top, bottom = 0, deskewed_height
     if refine:

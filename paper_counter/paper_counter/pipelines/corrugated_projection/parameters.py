@@ -23,9 +23,10 @@ class ProjectionPreparation:
     max_pixels: int = 32_000_000
     refine_stack_crop: bool = False
     strip_width_px: int | None = None
+    fast_deskew: bool = False
 
     def __post_init__(self):
-        for name in ('automatic_geometry', 'refine_stack_crop'):
+        for name in ('automatic_geometry', 'refine_stack_crop', 'fast_deskew'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'{name} must be boolean')
         for name in ('padding_px', 'max_pixels'):

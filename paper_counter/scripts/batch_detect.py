@@ -1,9 +1,14 @@
 """Batch tracks or regions with frozen source/config and separate image/audit output."""
 from __future__ import annotations
-from concurrent.futures import ThreadPoolExecutor,as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime,timezone,timedelta
+from multiprocessing import get_context
 from pathlib import Path,PurePosixPath
+from time import perf_counter
 import argparse,hashlib,json,os,shutil,subprocess,sys
+import runpy
+import traceback
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=ROOT.parent/'数据'
@@ -74,6 +79,34 @@ def material_assignments(path,keys,recipe):
     return assign_materials(mapping,keys,recipe)
 
 
+_projection_cli = None
+
+
+def _load_projection_cli(source, workers):
+    """Import the frozen CLI once per spawned process, never in the parent."""
+    global _projection_cli
+    if 'paper_counter' in sys.modules:
+        # A host application may import the live package during spawn.
+        # In that case keep using the isolated CLI for each image.
+        return
+    sys.path.insert(0, str(source))
+    _projection_cli = runpy.run_path(str(source/'main.py'))['main']
+    import cv2
+    cv2.setNumThreads(max(1, min(cv2.getNumThreads(), (os.cpu_count() or 1)//workers)))
+
+
+def _run_cli(command, log):
+    if _projection_cli is None:
+        return subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
+                              env={**os.environ,'PYTHONIOENCODING':'utf-8'}).returncode
+    with redirect_stdout(log), redirect_stderr(log):
+        try:
+            return _projection_cli(command[2:])
+        except (Exception, SystemExit):
+            traceback.print_exc()
+            return 1
+
+
 def run_one(item,output,rotate,full,ground_truth):
     path=Path(item['path']);key=item['image'];target=output/'audit/details'/key
     target.mkdir(parents=True,exist_ok=True)
@@ -88,9 +121,10 @@ def run_one(item,output,rotate,full,ground_truth):
     try:
         if sha(path)!=item['sha256']:raise RuntimeError('Input changed before detection')
         with (target/'cli.log').open('w',encoding='utf-8') as log:
-            process=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,
-                                   env={**os.environ,'PYTHONIOENCODING':'utf-8'})
-        if process.returncode:raise RuntimeError(f'CLI exit {process.returncode}; see audit/details/{key}/cli.log')
+            started = perf_counter()
+            code = _run_cli(command, log)
+            cli_ms = (perf_counter()-started)*1000
+        if code:raise RuntimeError(f'CLI exit {code}; see audit/details/{key}/cli.log')
         d=json.loads((target/'debug_info.json').read_text(encoding='utf-8'))
         algorithm = {'narrow_regions': 'regions', 'corrugated_wave_projection': 'projection',
                      'nail_films': 'films'}.get(d['algorithm'], 'tracks')
@@ -112,6 +146,7 @@ def run_one(item,output,rotate,full,ground_truth):
                    pipeline=d.get('pipeline',{}).get('id'),recipe_id=d.get('pipeline',{}).get('recipe_id'),
                    geometry=geometry,result_image=destination.relative_to(output).as_posix())
         if algorithm=='projection':
+            row['cli_ms'] = round(cli_ms, 2)
             wave=d['wave_projection']
             row.update(visible_core_count=len(wave['core_layers']),count_range=wave['grouping']['count_range'],
                        grouping_ambiguous=wave['grouping']['ambiguous'],count_breakdown=d['count_breakdown'])
@@ -208,7 +243,13 @@ def main(argv=None):
     write(audit/'selection.json',dict(input_base=str(base),excluded_directories=excluded_directories,material_map_applied=bool(mapping)))
     write(audit/'inventory.json',inventory);rows=[];summarize(output,rows,len(paths))
     print('OUTPUT: '+str(output),flush=True)
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+    if method_family == 'projection' and len(paths) > 1:
+        workers = min(args.workers, len(paths))
+        executor = ProcessPoolExecutor(max_workers=workers, mp_context=get_context('spawn'),
+                                       initializer=_load_projection_cli, initargs=(source, workers))
+    else:
+        executor = ThreadPoolExecutor(max_workers=args.workers)
+    with executor as pool:
         jobs=[pool.submit(run_one,r,output,args.rotate_ccw,args.full_debug,args.ground_truth.resolve() if args.ground_truth else None) for r in inventory]
         for job in as_completed(jobs):
             row=job.result();rows.append(row);summarize(output,rows,len(paths))

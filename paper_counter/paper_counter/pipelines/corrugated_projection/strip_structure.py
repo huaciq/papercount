@@ -1,29 +1,65 @@
 """Evidence for inclined liner boundaries and distributed corrugation response."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
 
-def inclined_liner_profile(bright, valid):
+def inclined_liner_profile(bright, valid, row_range=None):
     """Measure long bright paths over a small range of residual liner slopes."""
+    return liner_profiles(bright, valid, row_range=row_range)[0]
+
+
+def liner_profiles(bright, valid, *, shaded=None, row_range=None, parallel=False):
+    """Open nested intensity masks together, using their original thresholds.
+
+    Dilation and erosion are max/min, so thresholding their result at 1 or
+    2 is equivalent to processing the two binary masks separately.
+    """
     height, width = bright.shape
-    expanded = cv2.dilate(bright.astype(np.uint8), np.ones((5, 1), np.uint8))
+    levels = bright.astype(np.uint8)
+    if shaded is not None:
+        levels += shaded
+    expanded = cv2.dilate(levels, np.ones((5, 1), np.uint8))
     expanded *= valid
-    kernel = np.ones((1, max(15, round(.36*width))), np.uint8)
-    coverage = np.zeros(height)
-    tilt = np.zeros(height)
-    for slope in np.linspace(-.16, .16, 17):
-        shear = np.array([[1., 0., 0.], [-slope, 1., slope*(width-1)/2]])
-        straight = cv2.warpAffine(expanded, shear, (width, height), flags=cv2.INTER_NEAREST)
-        long = cv2.morphologyEx(straight, cv2.MORPH_OPEN, kernel,
-                                borderType=cv2.BORDER_CONSTANT, borderValue=0)
-        support = long.mean(axis=1)
-        improved = support > coverage
-        coverage[improved] = support[improved]
-        tilt[improved] = slope
-    return coverage, tilt
+    length = max(15, round(.36*width))
+    first, stop = row_range if row_range is not None else (0, height)
+    profiles = [(np.zeros(height), np.zeros(height)) for _ in range(1 if shaded is None else 2)]
+    if first >= stop or width < length:
+        return profiles
+    kernel = np.ones((1, length), np.uint8)
+    slopes = np.linspace(-.16, .16, 17)
+
+    def measure(slope):
+        # The two extra output columns are outside the source and hence
+        # zero. One zero on each side suffices for the min pass; the max
+        # pass already uses zero outside. This keeps the fast OpenCV path.
+        shear = np.array([[1., 0., 1.], [-slope, 1., slope*(width-1)/2-first]])
+        straight = cv2.warpAffine(expanded, shear, (width+2, stop-first), flags=cv2.INTER_NEAREST)
+        opened = cv2.morphologyEx(straight, cv2.MORPH_OPEN, kernel)[:, 1:-1]
+        total = cv2.reduce(opened, 1, cv2.REDUCE_SUM, dtype=cv2.CV_32S).ravel()
+        if shaded is None:
+            return (total,)
+        high = cv2.reduce((opened == 2).view(np.uint8), 1, cv2.REDUCE_SUM, dtype=cv2.CV_32S).ravel()
+        return high, total-high
+
+    workers = min(4, cv2.getNumThreads()) if parallel and 100_000 <= expanded.size <= 2_000_000 else 1
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            measurements = list(pool.map(measure, slopes))
+    else:
+        measurements = map(measure, slopes)
+    segment = slice(first, stop)
+    for slope, counts in zip(slopes, measurements):
+        for (coverage, tilt), count in zip(profiles, counts):
+            support = count/width
+            improved = support > coverage[segment]
+            coverage[segment][improved] = support[improved]
+            tilt[segment][improved] = slope
+    return profiles
 
 
 def horizontal_wave_extent(mass, signed_signal):

@@ -15,18 +15,20 @@ def coherent_wave_strength(raw, support, preparation):
     strength *= support
     positive = strength[strength > 0]
     if positive.size:
-        np.minimum(strength, np.percentile(positive, 98), out=strength)
+        np.minimum(strength, np.percentile(positive, 98, overwrite_input=True), out=strength)
     return strength
 
 
 def rank_strips(image, valid, preparation, width):
     """Evaluate image quality across the stack height before any count is made."""
     _, stack_width = image.shape
-    raw = image.astype(np.float32) * (255./65535 if image.dtype == np.uint16 else 1.)
-    values = raw[valid]
+    raw = image.astype(np.float32)
+    if image.dtype == np.uint16:
+        raw *= 255./65535
+    values = image[valid] if image.dtype == np.uint8 else raw[valid].astype(np.uint8)
     if not values.size:
         return []
-    threshold, _ = cv2.threshold(values.astype(np.uint8), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    threshold, _ = cv2.threshold(values, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     bright = (raw > max(12., threshold)) & valid
     paper_rows = bright.sum(axis=1) >= .08 * stack_width
     row_ids = np.flatnonzero(paper_rows)
@@ -40,17 +42,22 @@ def rank_strips(image, valid, preparation, width):
     block_means = np.array([strength[rows].mean(axis=0) for rows in blocks])
     saturated = ((raw >= 250) & valid)[row_ids].sum(axis=0)
     valid_counts = valid[row_ids].sum(axis=0)
-    foreground = bright[row_ids]
+    # Each candidate spans the same rows. Prefix sums avoid rescanning
+    # nearly identical 255-column windows for every new starting column.
+    prefix = cv2.integral(bright[row_ids].view(np.uint8), sdepth=cv2.CV_32S)
 
     extent = stack_width-width
     starts = sorted({*range(0, extent, max(1, width//12)), extent//2, extent})
+    lefts = np.asarray(starts)
+    horizontal = prefix[:, lefts+width]-prefix[:, lefts]
+    coverages = np.mean(np.diff(horizontal, axis=0) >= .08*width, axis=0)
     candidates = []
-    for left in starts:
+    for left, coverage in zip(starts, coverages):
         right = left+width
         block_scores = block_means[:, left:right].mean(axis=1)
         mean = float(np.mean(block_scores))
         weaker = float(np.percentile(block_scores, 25))
-        row_coverage = float(np.mean(foreground[:, left:right].sum(axis=1) >= .08*width))
+        row_coverage = float(coverage)
         valid_area = int(valid_counts[left:right].sum())
         clipping = float(saturated[left:right].sum()/max(1, valid_area))
         score = (.55*mean+.45*weaker) * row_coverage * (1-.65*clipping)

@@ -14,7 +14,7 @@ from paper_counter.recipe import Recipe,load_config_or_recipe
 from paper_counter.engine import DetectionEngine
 
 
-def main() -> int:
+def main(argv=None) -> int:
     """Load one image, run the counter and save all diagnostics."""
     parser = argparse.ArgumentParser(description="Paper counting: tracks or regions, selected by --config")
     parser.add_argument("--image", type=Path, required=True)
@@ -26,7 +26,7 @@ def main() -> int:
     parser.add_argument("--rotate-ccw", action="store_true", help="Rotate input counter-clockwise 90 degrees before detection")
     parser.add_argument("--dual-polarity", action="store_true", help="Also audit independent positive tracks; keep negative final count")
     parser.add_argument("--ground-truth", type=Path, default=None, help="Optional ground_truth.json for count/edge metrics")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         # CLI 使用完整 YAML 参数；CounterConfig() 的基础默认值并不等于当前生产方案。
         recipe=Recipe.load(args.recipe) if args.recipe else load_config_or_recipe(args.config)

@@ -2,14 +2,53 @@
 from __future__ import annotations
 
 import math
+import cv2
 import numpy as np
-from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+from scipy.ndimage import gaussian_filter1d
 
 from .observations import intervals
 
 
+def _best_trough(filtered, valid, a, b, radius, minimum_contrast, best):
+    """Score a whole contact corridor, retaining the earliest strict maximum."""
+    mid = slice(a+radius, b-radius)
+    lower = slice(a+2*radius, b)
+    upper = slice(a, b-2*radius)
+    flank = np.minimum(filtered[upper], filtered[lower])
+    # A curved contact can drift a few rows between columns. Replication
+    # limits the local maximum to this corridor, including its first/last row.
+    tolerance = min(4, max(1, (b-a)//8))
+    delta = cv2.dilate(flank-filtered[mid], np.ones((2*tolerance+1, 1), np.uint8),
+                       borderType=cv2.BORDER_REPLICATE)
+    support = valid[upper] & valid[mid] & valid[lower]
+    counts = support.sum(axis=1)
+    hits = support & (flank >= 35.) & (delta >= minimum_contrast)
+    coverage = hits.sum(axis=1) / np.maximum(1, counts)
+    # Contrast can only reduce coverage. Avoid sorting rows that cannot win.
+    rows = np.flatnonzero(coverage > best['score'])
+    if not rows.size:
+        return best
+    values = np.maximum(delta[rows], 0)
+    if np.all(counts[rows] == values.shape[1]):
+        contrast = np.median(values, axis=1)
+    else:
+        # Keep invalid border pixels out of the median, including both middle
+        # values for rows with an even number of valid columns.
+        values[~support[rows]] = np.nan
+        contrast = np.nanmedian(values, axis=1)
+    score = coverage[rows]*np.minimum(1., contrast.astype(float)/(2*minimum_contrast))
+    winner = int(np.argmax(score))
+    if score[winner] <= best['score']:
+        return best
+    row = rows[winner]
+    return dict(score=float(score[winner]), y=float(a+radius+row), coverage=float(coverage[row]),
+                contrast=float(contrast[winner]), radius=radius)
+
+
 def measure_interfaces(cores, raw, valid, parameters):
     interfaces = []
+    if len(cores) < 2:
+        return interfaces
     # Flank comparisons stay between adjacent observed core envelopes. A
     # double response at the two edges of one bright liner is not a dark seam.
     filtered = gaussian_filter1d(raw, .65, axis=0)
@@ -23,24 +62,7 @@ def measure_interfaces(cores, raw, valid, parameters):
             for radius in sorted(set([1, 2, 3, max(1, (b-a)//4)])):
                 if 2*radius >= b-a:
                     continue
-                delta_map = np.minimum(filtered[a:b-2*radius], filtered[a+2*radius:b])-filtered[a+radius:b-radius]
-                # A curved contact is not horizontal in every column. Allow
-                # small local drift, but require an actual two-sided raw trough.
-                tolerance = min(4, max(1, (b-a)//8))
-                delta_map = maximum_filter1d(delta_map, size=2*tolerance+1, axis=0, mode='nearest')
-                for y in range(a+radius, b-radius):
-                    support = valid[y-radius] & valid[y] & valid[y+radius]
-                    if not np.any(support):
-                        continue
-                    flank = np.minimum(filtered[y-radius], filtered[y+radius])
-                    delta = delta_map[y-a-radius]
-                    eligible = support & (flank >= 35.)
-                    coverage = float(np.sum(eligible & (delta >= parameters.minimum_seam_contrast)) /
-                                     max(1, np.sum(support)))
-                    contrast = float(np.median(np.maximum(delta[support], 0)))
-                    score = coverage*min(1., contrast/(2*parameters.minimum_seam_contrast))
-                    if score > best['score']:
-                        best = dict(score=score, y=float(y), coverage=coverage, contrast=contrast, radius=radius)
+                best = _best_trough(filtered, valid, a, b, radius, parameters.minimum_seam_contrast, best)
         segment = raw[a:b]
         mask = valid[a:b]
         if len(segment):

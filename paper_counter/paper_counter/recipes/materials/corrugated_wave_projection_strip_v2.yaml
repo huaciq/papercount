@@ -7,6 +7,7 @@ capture_profile: unspecified_v1
 parameters:
   preparation:
     automatic_geometry: true
+    fast_deskew: true
     refine_stack_crop: true
     strip_width_px: 255
   observation:

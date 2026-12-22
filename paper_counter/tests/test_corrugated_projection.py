@@ -117,6 +117,115 @@ def test_recipe_roundtrip_and_unknown_parameter_validation():
         Recipe.from_dict(payload)
 
 
+def test_strip_recipe_bounds_only_angle_analysis(monkeypatch):
+    from paper_counter.pipelines.corrugated_projection import preparation
+
+    recipe = Recipe.load('corrugated_wave_projection_strip_v2')
+    options = recipe.parameters.preparation
+    assert options.fast_deskew and options.strip_width_px == 255
+    assert not ProjectionParameters().preparation.fast_deskew
+    image, _, _ = wave_boards((1,)*8, width=1200)
+    monkeypatch.setattr(preparation, 'stack_bounds', lambda im, strict: ((0, 0, 1200, len(im)), True))
+    calls = []
+    def capture(edges, rho, theta, **kwargs):
+        calls.append((max(edges.shape), theta))
+        return None
+    monkeypatch.setattr(cv2, 'HoughLinesP', capture)
+    frame, _ = preparation.prepare(image, options, auto_quarter_turn=False)
+    assert calls == [(768, pytest.approx(np.pi/360))]
+    assert frame.image.shape[1] == image.shape[1]
+    assert frame.geometry['scale_x'] == frame.geometry['scale_y'] == 1
+    payload = recipe.to_dict()
+    payload['parameters']['preparation']['fast_deskew'] = 1
+    with pytest.raises(ValueError, match='fast_deskew'):
+        Recipe.from_dict(payload)
+
+
+def test_parallel_illumination_has_no_tile_edges():
+    from paper_counter.pipelines.corrugated_projection.observations import _illumination
+
+    image = np.random.default_rng(19).uniform(0, 255, (781, 659)).astype(np.float32)
+    expected = cv2.GaussianBlur(image, (0, 0), 25.)
+    np.testing.assert_allclose(_illumination(image, 25.), expected, rtol=1e-6, atol=1e-5)
+
+
+@pytest.mark.parametrize('width', [63, 254, 255, 256])
+def test_paired_liner_profiles_match_independent_binary_openings(width):
+    from paper_counter.pipelines.corrugated_projection.strip_structure import (
+        inclined_liner_profile, liner_profiles)
+
+    rng = np.random.default_rng(width)
+    raw = rng.random((79, width))
+    valid = rng.random(raw.shape) > .004
+    bright, shaded = (raw > .39) & valid, (raw > .23) & valid
+    profiles = liner_profiles(bright, valid, shaded=shaded)
+    for mask, (support, tilt) in zip((bright, shaded), profiles):
+        expanded = cv2.dilate(mask.astype(np.uint8), np.ones((5, 1), np.uint8))*valid
+        kernel = np.ones((1, max(15, round(.36*width))), np.uint8)
+        slopes = np.linspace(-.16, .16, 17)
+        references = []
+        for slope in slopes:
+            shear = np.array([[1., 0., 0.], [-slope, 1., slope*(width-1)/2]])
+            warped = cv2.warpAffine(expanded, shear, (width, len(raw)), flags=cv2.INTER_NEAREST)
+            opened = cv2.morphologyEx(warped, cv2.MORPH_OPEN, kernel,
+                                      borderType=cv2.BORDER_CONSTANT, borderValue=0)
+            references.append(opened.mean(axis=1))
+        np.testing.assert_array_equal(support, np.max(references, axis=0))
+        np.testing.assert_array_equal(tilt, np.where(support, slopes[np.argmax(references, axis=0)], 0.))
+        partial, slopes = inclined_liner_profile(mask, valid, row_range=(11, 50))
+        np.testing.assert_array_equal(partial[11:50], support[11:50])
+        np.testing.assert_array_equal(slopes[11:50], tilt[11:50])
+
+
+def test_neighbor_probe_preserves_evidence_inside_search_range():
+    from paper_counter.pipelines.corrugated_projection.observations import observe
+
+    image, _, _ = wave_boards((1,)*8, width=255, heights=(24, 40, 27))
+    params = Recipe.load('corrugated_wave_projection_strip_v2').parameters
+    args = (image, np.ones_like(image, bool), params.preparation, params.observation,
+            dict(source_top_touched=True, source_bottom_touched=True))
+    bands, _, _ = observe(*args)
+    assert len(bands) >= 5
+    for first, last in ((0, 1), (2, 4), (-2, -1)):
+        a, b = bands[first]['top']+1, bands[last]['bottom']-1
+        witnesses, _, _ = observe(*args, probe_rows=(a, b))
+        expected = [{k: v for k, v in band.items() if k != 'id'} for band in bands
+                    if band['bottom'] > a and band['top'] < b]
+        assert witnesses == expected
+
+
+def test_contact_scores_preserve_masked_medians_and_first_tie():
+    from scipy.ndimage import maximum_filter1d
+    from paper_counter.pipelines.corrugated_projection.grouping import _best_trough
+
+    rng = np.random.default_rng(67)
+    for width in (12, 13, 255):
+        values = rng.uniform(0, 255, (24, width)).astype(np.float32)
+        valid = rng.random(values.shape) > .12
+        valid[0] = False
+        best = dict(score=0.)
+        expected = best
+        for radius in (1, 2, 3, 6):
+            flank = np.minimum(values[:-2*radius], values[2*radius:])
+            delta = maximum_filter1d(flank-values[radius:-radius], size=7, axis=0, mode='nearest')
+            for i, row in enumerate(delta):
+                y = i+radius
+                support = valid[i] & valid[y] & valid[y+radius]
+                if not support.any():
+                    continue
+                coverage = float(np.mean(((flank[i] >= 35) & (row >= 10))[support]))
+                contrast = float(np.median(np.maximum(row[support], 0)))
+                score = coverage*min(1., contrast/20)
+                if score > expected['score']:
+                    expected = dict(score=score, y=float(y), coverage=coverage, contrast=contrast, radius=radius)
+            best = _best_trough(values, valid, 0, len(values), radius, 10., best)
+            assert best == expected
+
+    values = np.tile(np.array([220, 0, 220, 0, 220], np.float32)[:, None], (1, 12))
+    best = _best_trough(values, np.ones_like(values, bool), 0, 5, 1, 10., dict(score=0.))
+    assert best['y'] == 1. and best['score'] == 1.
+
+
 def test_blank_and_uint16_unicode_export(tmp_path):
     image, _, _ = wave_boards((2, 2))
     image16 = image.astype(np.uint16)*257
@@ -288,13 +397,16 @@ def test_cli_batch_replays_projection_recipe_and_checks_geometry(tmp_path):
     folder.mkdir()
     image, _, _ = wave_boards((2, 2))
     cv2.imencode('.png', image)[1].tofile(folder/'纸板.png')
+    single = folder/'single'
+    single.mkdir()
+    cv2.imencode('.png', image)[1].tofile(single/'另一种结构.png')
     excluded=folder/'thin'
     excluded.mkdir()
     (excluded/'invalid.png').write_bytes(b'not an image; excluded before inventory')
     recipe = tmp_path/'recipe.yaml'
     recipe.write_text(yaml.safe_dump(detector().recipe.to_dict(), allow_unicode=True), encoding='utf-8')
     material=tmp_path/'materials.json'
-    material.write_text(json.dumps({'materials':{'.':2},'excluded_directories':['thin']}),encoding='utf-8')
+    material.write_text(json.dumps({'materials':{'.':2, 'single':1},'excluded_directories':['thin']}),encoding='utf-8')
     output = tmp_path/'batch'
     proc = subprocess.run([sys.executable, str(root/'scripts/batch_detect.py'), '--input', str(folder),
                            '--recipe', str(recipe), '--material-map', str(material),
@@ -304,14 +416,15 @@ def test_cli_batch_replays_projection_recipe_and_checks_geometry(tmp_path):
     assert proc.returncode == 0, proc.stdout+proc.stderr
     verification = json.loads((output/'audit/verification.json').read_text(encoding='utf-8'))
     assert verification['source_matches_current'] and verification['inputs_unchanged']
-    assert verification['exported'] == verification['pngs_verified'] == 1
+    assert verification['exported'] == verification['pngs_verified'] == 2
     assert verification['algorithm']=='projection' and verification['material_map_applied']
     assert verification['excluded_directories']==['thin']
     rows = json.loads((output/'audit/results.json').read_text(encoding='utf-8'))
-    assert rows[0]['algorithm'] == 'projection' and rows[0]['count'] == 2
-    assert rows[0]['visible_core_count'] == 4
-    assert rows[0]['flute_layers_per_board'] == 2
-    assert rows[0]['geometry']['nonoverlap'] and rows[0]['geometry']['count_matches_boxes']
+    assert {r['flute_layers_per_board']: r['count'] for r in rows} == {1: 4, 2: 2}
+    for row in rows:
+        assert row['algorithm'] == 'projection' and row['visible_core_count'] == 4
+        assert row['cli_ms'] > 0
+        assert row['geometry']['nonoverlap'] and row['geometry']['count_matches_boxes']
 
 
 def test_material_map_longest_directory_match_and_missing_entry(tmp_path):

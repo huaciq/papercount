@@ -33,6 +33,31 @@ print(result.to_dict()["wave_projection"]["grouping"])
 
 261116 的现行材料配置包含四组：T 型单瓦、三叉正方形双瓦、十字型单瓦和长方形单瓦。选区不清晰的正方形组和十字型下的“薄厚”目录由材料配置自动跳过。早期 167 张的五组结果保留在该次批量报告中。
 
+## 推理耗时与旋正精度
+
+内置配方 `corrugated_wave_projection_strip_v2` 默认开启 `parameters.preparation.fast_deskew`。仅用于估计倾角的图像最长边限制为 768 像素，直线搜索步长为 0.5°。实际倾角仍根据线段端点计算。旋正从原始灰度图采样，选带、255 像素宽的投影、波浪验证和纸板归组沿用原来的尺度与阈值。
+
+倾角的差异可能影响选带位置、框坐标、单框复核标记和计数。需要复现旧版几何结果时，在创建检测器前设置 `payload["parameters"]["preparation"]["fast_deskew"] = False`。旧版独立配方缺少该字段时也采用原来的 1400 像素、0.1° 搜索。其他检测策略沿用原设置。
+
+连续推理时复用检测器。下面的计时包含定位、旋正、选带、投影、邻带复核和归组。图像解码、首次加载和导出单独计时。
+
+```python
+from time import perf_counter
+import numpy as np
+from paper_counter.preprocessing import read_image
+
+image = read_image("图片.bmp")
+detector.detect(image)  # 预热一次，detector 用上面的材料配方创建
+times = []
+for _ in range(10):
+    start = perf_counter()
+    result = detector.detect(image)
+    times.append((perf_counter() - start) * 1000)
+print("计数", result.count, "中位耗时（毫秒）", round(float(np.median(times)), 1))
+```
+
+批量检测多张波浪瓦楞纸时，工作进程复用本批次的源码快照。每张图独立加载对应材料配方，不复用上一张的角度或检测结果。`audit/results.json` 中的 `cli_ms` 包含该图的配方加载、读图、检测和导出，不包含工作进程初始化与外层批次校验。需要检查中间图和曲线时再加 `--full-debug`，制图和压缩会增加导出耗时。
+
 ## 已实现的处理
 
 1. 原生灰度和单次仿射采样，记录有效像素掩膜及逆变换；轻度去噪、缓慢照明校正、主体行筛选。

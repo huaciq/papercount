@@ -91,14 +91,14 @@ def stack_bounds(gray, strict=False):
             min(h, int(bottom*sy))), True
 
 
-def estimate_angle(gray, bounded_analysis=False):
+def estimate_angle(gray, bounded_analysis=False, *, analysis_limit=1400, angle_bins=1800):
     h, w = gray.shape
-    scale = min(1., 1400 / (max(h,w) if bounded_analysis else w))
+    scale = min(1., analysis_limit / (max(h,w) if bounded_analysis else w))
     small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else gray
     maximum = np.iinfo(small.dtype).max
     image = np.clip(small.astype(np.float32) * (255. / maximum), 0, 255).astype(np.uint8)
     edges = cv2.Canny(image, 35, 100)
-    lines = cv2.HoughLinesP(edges, 1, np.pi/1800, threshold=max(20, round(small.shape[1]*.08)),
+    lines = cv2.HoughLinesP(edges, 1, np.pi/angle_bins, threshold=max(20, round(small.shape[1]*.08)),
                             minLineLength=max(20, round(small.shape[1]*.16)),
                             maxLineGap=max(3, round(small.shape[1]*.025)))
     angles, lengths = [], []

@@ -1,6 +1,9 @@
 """Confirm weak local bands without changing the selected detection strip."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
+import cv2
 import numpy as np
 
 from .observations import observe
@@ -83,13 +86,28 @@ def recover_neighbor_waves(cores, quality, arrays, stack, valid, geometry, param
     starts = [left for left in starts if abs(left-start) >= step*.85]
     candidates = [*cores, *weak]
     supporting = [[] for _ in weak]
-    probes = []
-    for left in starts:
+    # Include both flanking cores. For a valid witness the best overlap
+    # with either flank is positive, so removing bands entirely outside
+    # this span preserves the best matches and the distance between them.
+    targets = weak + [flank for gap in gaps for flank in gap]
+    probe_rows = min(b['top'] for b in targets), max(b['bottom'] for b in targets)
+
+    def probe(left):
         verified, _, _ = observe(stack[:,left:left+width], valid[:,left:left+width],
-                                 parameters.preparation, parameters.observation, geometry)
-        probes.append((left,verified))
+                                 parameters.preparation, parameters.observation, geometry, probe_rows=probe_rows)
+        return left, verified
+
+    # Independent read-only strips. Preserve x order for witness ties and
+    # limit concurrent float buffers on very tall stacks.
+    workers = min(4, cv2.getNumThreads(), len(starts), 2_000_000//(width*len(stack)))
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            probes = list(pool.map(probe, starts))
+    else:
+        probes = [probe(left) for left in starts]
+    for left, verified in probes:
         if not weak:
-            continue
+            break
         per_candidate = {}
         for other in verified:
             index = max(range(len(candidates)), key=lambda i:band_overlap(candidates[i], other))
