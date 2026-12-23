@@ -548,8 +548,13 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
             # the duration cost. Demand independent evidence for that cut.
             unsupported_split = (
                 recover_seams is not None and expected_peaks == 1 and prior['bottom'] == section['top']
-                and prior_sources == sources and len(shared) == 1
-                and prior_height + height <= 1.65 * ref and depth[cut] < .12
+                # A section can overlap a neighboring source at its outer edge.
+                # Extend the guard to two pitches only for two inferred sections
+                # with no boundary response and just one shared source.
+                and len(shared) == 1 and depth[cut] < .12
+                and ((prior_sources == sources and prior_height + height <= 1.65 * ref)
+                     or (prior.get('thickness_inferred') and section.get('thickness_inferred')
+                         and depth[cut] <= 0 and prior_height + height <= 2.0 * ref))
                 and len(band_ids) == 1 and len(bands[band_ids[0]].get('source_strips', ())) >= 2
                 and peak_prefix[end] - peak_prefix[start] <= 1
                 and not _has_gray_seam(raw[:, start:end], cut - start, ref)
