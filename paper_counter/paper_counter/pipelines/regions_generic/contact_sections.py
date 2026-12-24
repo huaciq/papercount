@@ -127,8 +127,21 @@ def _contact_evidence(p: Profiles):
     shoulder *= np.maximum(_ramp(joint, .01, .10), _ramp(offset, .04, .22))
     spans = np.diff(p.cuts) / p.pitch
     bounded = np.maximum(_ramp(5.-spans, 0., 1.), _ramp(support, .25, .50))
+
+    # Sharpening raises both rims of a single white face. Check the original
+    # level at each proposed valley. A real notch can be visible at just a
+    # few stations. Reject false votes before adding low-light evidence or
+    # summing across the frame, so they cannot trigger a split elsewhere.
+    suspect = (score > 0.) & (support < .08)
+    if suspect.any():
+        votes = deep[:, suspect] + faint[:, suspect]
+        white = _ramp(values[:, suspect, 2:-2], 225., 240.)
+        plateau = (votes * white).max(axis=2).mean(axis=0)
+        visible = (votes * (1. - white)).max(axis=2).mean(axis=0)
+        evidence = _ramp(visible + support[suspect], .01, .08)
+        score[suspect] *= 1. - _ramp(plateau, .20, .50) * (1. - evidence)
+
     score = np.maximum(score, shoulder) * _ramp(spans, .8, 1.02) * bounded
-    # Sharpening can generate a pair of artificial rims on a flat plateau.
     # For very broad, symmetric faces insist on a shadow before sharpening.
     raw_evidence = np.maximum(_ramp(support, .015, .08), _ramp(offset, .04, .12))
     score *= np.maximum(raw_evidence, 1. - _ramp(extent, 1.50, 1.85))
@@ -151,13 +164,17 @@ def resolve_contacts(p: Profiles):
     right = np.minimum(p.cuts[1:] + .5, following[p.peaks])
     score[right-left < 4.] = 0.
 
-    # Integrate the soft evidence once per image. Only sections with their
-    # own contact evidence can receive a split, never an empty gap.
-    candidates = np.flatnonzero(score >= .25)
-    count = min(len(candidates), int(np.rint(score.sum())))
-    order = np.argsort(-score[candidates], kind='stable')
-    split = np.zeros(len(p.peaks), dtype=bool)
-    split[candidates[order[:count]]] = True
+    # In well exposed scans unrelated faint responses must not push a
+    # marginal body across a frame-wide rounding boundary. Preserve the
+    # calibrated aggregate shoulder model for low-light scans only.
+    dim = np.median(profile[p.peaks]) < 156.
+    split = score >= .5
+    if dim:
+        candidates = np.flatnonzero(score >= .25)
+        count = min(len(candidates), int(np.rint(score.sum())))
+        order = np.argsort(-score[candidates], kind='stable')
+        split[:] = False
+        split[candidates[order[:count]]] = True
     seam = .5 * (left + right)
     for j in np.flatnonzero(split):
         v = votes[:, j]

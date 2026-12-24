@@ -5,6 +5,8 @@ import math
 
 import numpy as np
 
+from .local_seams import compare_contact, matching_fragments, trace_seam
+
 
 def _observe_seam(raw, valid, observation, top, bottom, pitch, *, faces=None, supporting_strips=None):
     middle = (top + bottom) / 2 if faces is None else (faces[0] + faces[1]) / 2
@@ -131,19 +133,42 @@ def split_narrow_seams(units, bands, observation, local_period, *, raw, valid, p
                 continue
         agreement = _observe_seam(raw, valid, observation, top, bottom, pitch,
                                   faces=faces, supporting_strips=supporting_strips)
-        if not agreement:
+        fragments = []
+        if agreement:
+            cut = float(np.median([vote['row'] for vote in agreement])) + .5
+        elif (index in candidates and peaks_per_body == 1 and bottom-top >= 1.4*pitch
+              and not unit.get('partial') and len(unit['band_ids']) == 1):
+            # A pair of small openings can both fall in the same third
+            # of a wide image. Check the individual aligned columns.
+            middle = .5*(top+bottom)
+            fragments = trace_seam(raw, top, bottom, middle, pitch, valid)
+            offset = matching_fragments(fragments, raw.shape[1], pitch)
+            # Close to an outside edge the two notches may simply belong
+            # to the neighboring sheet. A split needs room for both faces.
+            if (offset is None or abs(offset) > .25*pitch
+                    or min(middle+offset-top, bottom-middle-offset) < .65*pitch
+                    or sum(r['relative_depth'] >= .35 for r in fragments) < 2):
+                repaired.append(unit)
+                continue
+            cut = middle+offset
+            comparison = compare_contact(bottom-top, pitch, fragments, offset=offset)
+            if not comparison['prefer_pair']:
+                repaired.append(unit)
+                continue
+        else:
             repaired.append(unit)
             continue
-        cut = float(np.median([vote['row'] for vote in agreement])) + .5
         if independent_centers is not None and not independent_centers[0] < cut < independent_centers[1]:
             repaired.append(unit)
             continue
         detail = dict(source_unit=unit['id'], cut_row=cut, local_pitch_px=pitch,
                       source_span=[top, bottom], strip_evidence=agreement)
+        if fragments:
+            detail.update(fragments=fragments, decision='aligned_fragments', comparison=comparison)
         splits.append(detail)
         for side, start, stop in (('above', top, cut), ('below', cut, bottom)):
             members = [i for i in unit['band_ids'] if start <= bands[i]['center'] < stop]
             repaired.append(dict(unit, id=f"{unit['id']}_seam_{side}", top=start, bottom=stop,
-                                 band_ids=members, thickness_inferred=unit['thickness_inferred'] or not members,
+                                 band_ids=members, thickness_inferred=bool(fragments) or unit['thickness_inferred'] or not members,
                                  evidence=dict(unit['evidence'], narrow_seam=dict(detail, side=side))))
     return repaired, splits

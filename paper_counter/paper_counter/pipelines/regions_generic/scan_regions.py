@@ -10,6 +10,7 @@ from ...paper_geometry import estimate_quarter_turn
 from ...preprocessing import to_gray
 from ...shared.preparation import attach_region_geometry
 from .contact_sections import resolve_contacts
+from .contact_review import review_contacts
 from .native_profiles import STEP, Profiles, Sections, measure_profiles, measure_sections
 
 
@@ -63,7 +64,7 @@ def _prepare(image, p: Profiles, turn, axis, requested_width):
     return PreparedFrame(roi, geometry), mapping
 
 
-def _boxes(p: Profiles, s: Sections, mapping):
+def _boxes(p: Profiles, s: Sections, mapping, reviews):
     h, w = mapping.shape
     boxes = []
     # Number in detection coordinates, opposite to the raw camera scan.
@@ -86,6 +87,8 @@ def _boxes(p: Profiles, s: Sections, mapping):
             ))
             if s.contact_score is not None:
                 boxes[-1]['evidence']['contact_score'] = float(s.contact_score[j])
+            if j in reviews:
+                boxes[-1]['evidence']['contact_review'] = reviews[j]
 
     # Match the exclusive edge convention used by region_outlines.
     columns = [w // 6, w // 2, 5 * w // 6]
@@ -103,7 +106,8 @@ def _boxes(p: Profiles, s: Sections, mapping):
 def _result(prepared, p, s, mapping, cfg):
     image = prepared.image
     h, w = image.shape[:2]
-    boxes = [] if p.overexposed else _boxes(p, s, mapping)
+    reviews = {} if p.overexposed else review_contacts(image, mapping, p, s)
+    boxes = [] if p.overexposed else _boxes(p, s, mapping, reviews)
     initial, count = len(p.peaks), len(boxes)
     inferred = 2 * (count - initial)
     centers = [round((b['detection_xyxy'][1] + b['detection_xyxy'][3]) / 2) for b in boxes]
@@ -119,6 +123,17 @@ def _result(prepared, p, s, mapping, cfg):
     else:
         audit = dict(algorithm=s.method, before_count=initial, after_count=count,
                      normal_height=float(s.normal_widths[1]), normal_widths=s.normal_widths.tolist())
+        audit['profile_policy'] = ('native_width' if s.contact_score is None else
+                                   'dim_aggregate' if np.median(p.aligned[:, p.peaks].mean(axis=0)) < 156.
+                                   else 'local_score')
+        audit['fragment_splits'] = sum(r['decision'] == 'aligned_fragments' for r in reviews.values())
+        audit['fragment_confirmations'] = sum(r['decision'] == 'confirmed_fragments' for r in reviews.values())
+        audit['isolated_marks'] = sum(r['decision'] == 'isolated_mark' for r in reviews.values())
+        estimates = sum(r['decision'] == 'clipped_spacing_estimate' for r in reviews.values())
+        audit['spacing_estimates'] = estimates
+        if estimates:
+            warnings.append(f'{estimates} splits inferred from local spacing under saturation; '
+                            'no independent dark seam was visible. Check these estimates.')
     debug = dict(
         algorithm='narrow_regions', image_shape=list(image.shape), image_dtype=str(image.dtype),
         roi=dict(x1=0, y1=0, x2=w, y2=h), gradient_polarity='region', period=p.pitch or None,

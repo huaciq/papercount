@@ -1,7 +1,7 @@
 """Select a supported source strip before rectifying tilted paper layers."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import cv2
@@ -73,6 +73,42 @@ def _strip_evidence(gray, gx, gy, edges, left, right):
     spacing = float(np.median([tile.spacing for tile in layers]))
     score = sum((tile.bottom - tile.top) * tile.coherence for tile in layers) / (1 + mad / 4)
     return _Strip(left, right, tiles, layers, angle, mad, spacing, score)
+
+
+def _short_period_strip(gray, width):
+    """Check for a short fundamental hidden by a longer correlation peak.
+
+    Close to the sampling limit, a shift by one column can make a
+    two-pixel repeat almost disappear. Measure several independent native
+    profiles before enlarging the image. Never infer a count from a spectrum.
+    """
+    h, w = gray.shape
+    aperture = max(16, round(width / 4))
+    if h < 64 or w < 3 * aperture:
+        return None
+    starts = np.linspace(0, w-aperture, min(33, 1+(w-aperture)//(aperture//2))).round().astype(int)
+    profiles = np.stack([gray[:, i:i+aperture].mean(axis=1, dtype=np.float32) for i in starts])
+    dy = np.diff(profiles, axis=1)
+    energy = np.mean(dy*dy, axis=1)
+    two = dy[:, 1:] + dy[:, :-1]
+    # At very small pitches adjacent differences cancel across two rows.
+    alternating = np.mean(two*two, axis=1) < energy
+    if np.count_nonzero(alternating) < len(starts)/2:
+        return None
+    freq = np.fft.rfftfreq(h-1)
+    power = abs(np.fft.rfft(dy, axis=1))**2
+    peaks = freq[np.argmax(power, axis=1)]
+    fraction = power[:, freq >= .34].sum(axis=1) / np.maximum(power.sum(axis=1), 1.)
+    contrast = np.count_nonzero(abs(dy) > .04*np.iinfo(gray.dtype).max, axis=1)
+    supported = alternating & (peaks >= .34) & (fraction > .52) & (contrast >= 12)
+    if np.count_nonzero(supported) < len(starts)/2:
+        return None
+    frequency = np.median(peaks[supported])
+    usable = supported & (abs(peaks-frequency) < .035)
+    if np.count_nonzero(usable) < max(3, len(starts)/3):
+        return None
+    best = np.argmax(energy*usable)
+    return int(starts[best]), aperture, float(1./frequency), int(usable.sum())
 
 
 def _choose_strip(gray, gx, gy, edges, width, target_spacing, executor=None):
@@ -339,13 +375,29 @@ def prepare_local_strip(image, width, target_spacing, *, auto_quarter_turn, exec
     strip = _choose_strip(sample, gx, gy, edges, width, target_spacing, executor)
     if strip is None:
         return None
+    # An integer lag can lock onto the second or third repeat. Cross-check
+    # across x in native samples before any interpolation of the paper edges.
+    sampling = {}
+    if strip.spacing >= 3. and target_spacing >= 12.:
+        short = _short_period_strip(sample, width)
+        if short is not None:
+            x, aperture, spacing, votes = short
+            sampling = dict(near_sampling_limit=True, supporting_profiles=votes,
+                            initial_spacing_px=strip.spacing, spectral_spacing_px=spacing)
+            selected = _strip_evidence(sample, gx, gy, edges, x, x+aperture)
+            if selected is not None:
+                strip = replace(selected, spacing=spacing)
+            elif strip.spacing >= 1.75*spacing:
+                # A dominant higher harmonic may be the only detectable
+                # integer lag. Do not borrow an angle from another strip.
+                strip = _Strip(x, x+aperture, [], [], 0., 0., spacing, 0.)
 
     left, right = x1 + strip.left, x1 + strip.right
     native_width = right - left
     measured_slope = math.tan(math.radians(strip.angle))
     drift = abs(measured_slope) * (native_width - 1)
     measurable = drift >= max(.75, .4 * strip.spacing)
-    low_angle, high_angle = np.percentile([tile.angle for tile in strip.layers], [10, 90])
+    low_angle, high_angle = np.percentile([tile.angle for tile in strip.layers] or [0.], [10, 90])
     drift_spread = (math.tan(math.radians(high_angle)) - math.tan(math.radians(low_angle))) * (native_width - 1)
     # The initial shear is useful only if one slope describes most of the
     # stack. Leave differing sections to the row-varying alignment.
@@ -354,7 +406,7 @@ def prepare_local_strip(image, width, target_spacing, *, auto_quarter_turn, exec
         abs(math.tan(math.radians(tile.angle)) - measured_slope) * (native_width - 1) <= .5 * strip.spacing
         for tile in strip.layers
     )
-    consistent = (agreeing_tiles >= math.ceil(.75 * len(strip.layers))
+    consistent = (bool(strip.layers) and agreeing_tiles >= math.ceil(.75 * len(strip.layers))
                   and abs(strip.angle) >= 2 * strip.angle_mad)
     tilted = measurable and consistent
     slope = measured_slope if tilted else 0.
@@ -419,7 +471,7 @@ def prepare_local_strip(image, width, target_spacing, *, auto_quarter_turn, exec
                              'angle_mad_degrees': strip.angle_mad, 'supported_tiles': len(strip.layers),
                              'total_tiles': len(strip.tiles), 'agreeing_tilt_tiles': agreeing_tiles,
                              'deskew_applied': tilted},
-        'spacing_estimation': {'reliable': True, 'measured_spacing_px': strip.spacing},
+        'spacing_estimation': {'reliable': not sampling, 'measured_spacing_px': strip.spacing, **sampling},
         'scale_x': sx, 'scale_y': sy, 'target_spacing_px': target_spacing,
         'center_window': {'x1': 0, 'x2': output_width, 'width': output_width,
                           'requested_width': width, 'coordinate_system': 'rectified detection strip'},

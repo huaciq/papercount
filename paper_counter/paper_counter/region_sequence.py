@@ -361,7 +361,7 @@ def _has_gray_seam(signals, cut, pitch):
 
 
 def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_source="gray",
-                    pair_evidence_score=None, structure_hint=None, *, recover_seams=None):
+                    pair_evidence_score=None, structure_hint=None, *, recover_seams=None, review_scale=None):
     if boundary_source not in {'gray','gradient'}:
         raise ValueError('boundary_source must be gray or gradient')
     audit=dict(before_count=len(units),after_count=len(units),actions=[],unresolved=[],applied=False,
@@ -401,10 +401,17 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
             selection_override='weak_internal_pair_evidence_keep_native_lobes'),
             selection_reason='weak_internal_pair_evidence_keep_native_lobes')
 
+    consensus = None
+    if review_scale is not None:
+        period, model, consensus = review_scale(period, model)
+
     # Use same relaxed thresholds for final mask
     min_contrast = support.get('min_contrast_ratio', 0.15)
     min_snr_val = support.get('min_snr', 2.0)
     mask,core,support=paper_support(raw,period,min_contrast_ratio=min_contrast,min_snr=min_snr_val)
+    if consensus is not None:
+        mask = consensus
+        support['source'] = 'median_strip_foreground_with_repeated_separator_support'
 
     recovered=recover_peripheral_support(raw,units,bands,mask,core,period)
     support['peripheral_recovery']=recovered
