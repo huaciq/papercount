@@ -1,6 +1,8 @@
 # 通用框检测 Python API
 
-把 `paper_regions_counter_api_0.6.0.zip` 整包交给使用者即可。包内有 wheel、源码、调用示例和 wheel 的 SHA256 校验值。接口使用 `regions_generic_v1`，每次只处理当前帧，不缓存历史张数。
+把 `paper_regions_counter_api_0.6.1.zip` 整包交给使用者即可。包内有 wheel、源码、调用示例和 wheel 的 SHA256 校验值。接口使用 `regions_generic_v1`，每次只处理当前帧，不缓存历史张数。
+
+0.6.1 修正了亮纸边被重复计数的问题。检测到疑似纸缝时，会检查锐化前同一位置的灰度，并根据实际纸身宽度判断窄边旁的弱反光。局部可见的真实纸缝仍可用于拆分粘连。调用方式和返回字段不变。
 
 **上位机升级注意事项**　请读取 `result.usable_count`，返回 `None` 时丢弃本帧并提示重拍。原有 `result.count` 仍是整数框数。严重过曝时没有可用的框，`count` 为 0，不能据此判断纸垛为空。旧代码也可以先判断 `result.status == "insufficient_evidence"`，跳过这类帧。
 
@@ -15,7 +17,7 @@
 使用 Python 3.9 或更高版本，在解压目录运行以下命令。Linux 或 macOS 上可用 `./` 替换命令中的 `.\`。
 
 ```powershell
-python -m pip install --upgrade .\paper_regions_counter-0.6.0-py3-none-any.whl
+python -m pip install --upgrade .\paper_regions_counter-0.6.1-py3-none-any.whl
 ```
 
 依赖包括 NumPy、OpenCV 4.x、SciPy、Matplotlib 和 PyYAML。已有依赖时可用 `--no-deps` 安装 wheel。接口不依赖 PyQt、PyTorch 或模型文件。

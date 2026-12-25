@@ -38,6 +38,11 @@ class GenericRegionsPipeline:
             result = self.run_prepared(prepared.image, cfg, executor=executor, recover_close_layers=True,
                                        varying_tilt=varying_tilt)
         attach_region_geometry(result,prepared,frame.image,cfg)
+        if prepared.geometry.get('spacing_estimation', {}).get('near_sampling_limit'):
+            result.debug_info.setdefault('warnings', []).append(
+                'The observed repeat is close to the sensor sampling limit. Check the inferred boundaries.')
+            if result.debug_info['status'] == 'ok':
+                result.debug_info['status'] = 'review_required'
         return PipelineExecution(result,prepared)
 
     def run_prepared(self,image,cfg,*,executor=None,recover_close_layers=False,varying_tilt=True):
@@ -57,14 +62,18 @@ class GenericRegionsPipeline:
         from ...shared.region_stages import RegionDecision
         if e.observation is None:return RegionDecision(e.optical_units,e.structure,None)
         if cfg.region_structure=='auto':
+            from functools import partial
             from ...region_sequence import repair_sequence
+            from .repeat_units import attach_repeat_evidence, review_scale, verify_pair_phase
+            e = verify_pair_phase(e)
             recover_seams = None
             if recover_close_layers:
-                from functools import partial
                 from .narrow_seams import split_narrow_seams
                 recover_seams = partial(split_narrow_seams, raw=e.aligned_raw, valid=e.valid)
             units,audit=repair_sequence(e.optical_units,e.bands,e.observation,e.proposals,e.pitch,
-                pair_evidence_score=e.pair_evidence_score,structure_hint=e.structure,recover_seams=recover_seams)
+                pair_evidence_score=e.pair_evidence_score,structure_hint=e.structure,recover_seams=recover_seams,
+                review_scale=partial(review_scale, evidence=e))
+            attach_repeat_evidence(units, audit)
             structure=e.structure
             if audit.get('algorithm')=='supported_joint_resegmentation' and audit.get('scale_model'):
                 e.identity['optical_structure_before_physical_sequence']=structure

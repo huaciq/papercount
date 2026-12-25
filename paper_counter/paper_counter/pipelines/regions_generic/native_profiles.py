@@ -253,9 +253,6 @@ def measure_sections(p):
 
     # Permit a dim ridge visible in many stations, or a deeper seam in a
     # few stations on a wider face. Mark subdivisions as estimates.
-    # A weak core diminishes both flanks. Bound the compensation so even
-    # a very dark face still needs evidence across a quarter of the scan.
-    recurring = support > .34 * np.clip(core ** 2, .72, 1.)
     # Interpolation can soften a dark line substantially while preserving its
     # extent. Combine depth and spatial support instead of testing depth alone.
     broad = (footprint > 1.15) & ((midtone > 1.27) | (footprint > 1.37))
@@ -271,10 +268,6 @@ def measure_sections(p):
     # When a body is at least two bright cores wide, a real intermittent
     # shadow may still divide it despite clipping of the surrounding paper.
     glare = (clipped > .68 * widths[:, 2]) & (support < .4) & (core < 2.)
-    split = (recurring | partial | thick) & ~glare
-    # A reflection from an exposed face in front of the first paper has no
-    # bounding gap on the outside. Do not divide it on a weak notch alone.
-    split &= (np.diff(p.cuts) < 4 * p.pitch) | (contrast > .2) | (support > .45)
 
     # Keep unobserved gaps outside the exclusive box edges.
     axis = np.arange(len(profile))
@@ -284,7 +277,20 @@ def measure_sections(p):
     following = np.minimum.accumulate(np.where(dark, axis, len(profile))[::-1])[::-1]
     left = np.maximum(p.cuts[:-1] + .5, previous[p.peaks] + 1.)
     right = np.minimum(p.cuts[1:] + .5, following[p.peaks])
-    split &= (right - left >= 5.)
+    occupied = right - left
+    # A weak core diminishes both flanks, but a faint reflection beside
+    # one thin sheet can do the same. Ease out the dim-core allowance
+    # when both the occupied span and the midtone body are undersized.
+    # Blend over one pixel so small shifts do not toggle the allowance.
+    compensation = np.clip(core ** 2, .72, 1.)
+    thin = np.clip(typical[1] - widths[:, 1], 0., 1.) * np.clip(p.pitch - occupied, 0., 1.)
+    compensation += thin * (1. - compensation)
+    recurring = support > .34 * compensation
+    split = (recurring | partial | thick) & ~glare
+    # A reflection from an exposed face in front of the first paper has no
+    # bounding gap on the outside. Do not divide it on a weak notch alone.
+    split &= (np.diff(p.cuts) < 4 * p.pitch) | (contrast > .2) | (support > .45)
+    split &= occupied >= 5.
     seam = .5 * (left + right)
     for k in np.flatnonzero(split[candidates]):
         j = candidates[k]

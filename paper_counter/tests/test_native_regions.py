@@ -1,6 +1,7 @@
 """Regression coverage for single-frame dark-field camera scans."""
 import json
 
+import cv2
 import numpy as np
 import pytest
 
@@ -141,6 +142,47 @@ def test_dense_tilted_contacts_need_real_structure(pitch, strength):
             assert min(centers) == pytest.approx(550., abs=2)
             assert (abs(centers - (660 + 24.5 * pitch)) < 5).sum() == (2 if seam else 1)
             assert all('contact_score' in b['evidence'] for b in result.boxes)
+
+
+@pytest.mark.parametrize('slope', [0., .06, .11])
+def test_sharpening_rims_on_a_white_face_need_a_real_notch(slope):
+    detector = PaperDetector(recipe='regions_generic_v1')
+    image = np.zeros((225, 2000), np.float32)
+    for j in range(64):
+        x = 520 + j * 7 + 5 * (j > 23)
+        image[:, x:x+4] = 250
+    center = 520 + 23 * 7 + 3
+    image[:, center-3:center+3] = 255
+    noise = np.random.default_rng(3).normal(0, 1.2, image.shape)
+    # Same width and brightness, but the second sample has a hairline
+    # seam visible across just part of the aperture.
+    for seam in (False, True):
+        if seam:
+            image[:70, center] = 54
+        tilted = cv2.warpAffine(image, np.float32([[1, slope, 0], [0, 1, 0]]), image.shape[::-1])
+        frame = np.clip(np.rint(cv2.GaussianBlur(tilted, (5, 1), .45) + noise), 0, 255).astype(np.uint8)
+        result = detector.detect(frame, orientation='auto')
+        centers = np.array([np.mean(b['input_polygon'], axis=0)[0] for b in result.boxes])
+        assert result.usable_count == (65 if seam else 64)
+        assert (abs(centers - (center + slope * 112)) < 4).sum() == (2 if seam else 1)
+        assert sum(b['thickness_inferred'] for b in result.boxes) == (2 if seam else 0)
+
+
+def test_weak_reflection_beside_a_thin_edge_does_not_split_the_paper():
+    detector = PaperDetector(recipe='regions_generic_v1')
+    image = np.zeros((225, 2000), np.float32)
+    for j in range(64):
+        x = 520 + j * 8 + 5 * (j >= 23)
+        image[:, x:x+4] = 248
+    x = 520 + 23 * 8 + 5
+    image[:, x:x+4] = [235, 235, 235, 0]
+    for rows, count in ((150, 64), (160, 64), (225, 65)):
+        # A separate, continuous dim crest must still be counted.
+        image[:rows, x-4:x-2] = 65
+        frame = cv2.GaussianBlur(image, (5, 1), .6).round().astype(np.uint8)
+        result = detector.detect(frame, orientation='auto')
+        assert result.usable_count == count
+        assert not any(b['thickness_inferred'] for b in result.boxes)
 
 
 def test_overexposed_frame_cannot_report_an_empty_stack_or_reuse_a_count(tmp_path):
