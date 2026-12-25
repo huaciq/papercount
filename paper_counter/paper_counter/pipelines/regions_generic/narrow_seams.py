@@ -5,6 +5,8 @@ import math
 
 import numpy as np
 
+from ...split_validation import agreeing_strips
+
 
 def _observe_seam(raw, valid, observation, top, bottom, pitch, *, faces=None, supporting_strips=None):
     middle = (top + bottom) / 2 if faces is None else (faces[0] + faces[1]) / 2
@@ -46,10 +48,7 @@ def _observe_seam(raw, valid, observation, top, bottom, pitch, *, faces=None, su
                 votes.append(dict(strip=strip, row=int(seam), gray_depth=float(depth[index]),
                                   column_support=coverage))
                 break
-    tolerance = max(1, round(.12 * pitch))
-    matches = [[b for b in votes if abs(a['row'] - b['row']) <= tolerance] for a in votes]
-    agreement = max(matches, key=len, default=[])
-    return agreement if len(agreement) >= 2 else []
+    return agreeing_strips(votes, pitch)
 
 
 def _compressed_pair(unit, bands, pitch, above, below):

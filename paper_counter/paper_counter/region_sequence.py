@@ -347,21 +347,9 @@ def fit_exposed_faces(units, raw, resolution):
     return changes
 
 
-def _has_gray_seam(signals, cut, pitch):
-    """Look for a dark trough near the proposed cut in multiple strips."""
-    radius = max(1, round(.18 * pitch))
-    rows = np.arange(max(1, cut - radius), min(signals.shape[1] - 1, cut + radius + 1))
-    gray = signals[:, rows]
-    is_trough = (gray <= signals[:, rows - 1]) & (gray <= signals[:, rows + 1])
-    above = np.maximum.accumulate(signals, axis=1)
-    below = np.maximum.accumulate(signals[:, ::-1], axis=1)[:, ::-1]
-    prominence = np.minimum(above[:, rows - 1], below[:, rows + 1]) - gray
-    threshold = np.maximum(2., .035 * np.ptp(signals, axis=1, keepdims=True))
-    return np.count_nonzero(np.any(is_trough & (prominence >= threshold), axis=1)) >= 2
-
-
 def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_source="gray",
                     pair_evidence_score=None, structure_hint=None, *, recover_seams=None):
+    from .split_validation import has_gray_seam
     if boundary_source not in {'gray','gradient'}:
         raise ValueError('boundary_source must be gray or gradient')
     audit=dict(before_count=len(units),after_count=len(units),actions=[],unresolved=[],applied=False,
@@ -546,18 +534,22 @@ def repair_sequence(units,bands,observation,proposals,period_hint=None,boundary_
             start, cut, end = int(prior['top']), int(section['top']), int(section['bottom'])
             # A short foreground run can be split on a rising shoulder by
             # the duration cost. Demand independent evidence for that cut.
+            # Only review adjacent children of a shared source. An inferred
+            # flag alone may describe a single box with a weak outer edge.
+            inferred_pair = (prior.get('thickness_inferred') and section.get('thickness_inferred')
+                             and prior_sources == sources and len(shared) == 1)
             unsupported_split = (
                 recover_seams is not None and expected_peaks == 1 and prior['bottom'] == section['top']
                 # A section can overlap a neighboring source at its outer edge.
                 # Extend the guard to two pitches only for two inferred sections
                 # with no boundary response and just one shared source.
-                and len(shared) == 1 and depth[cut] < .12
-                and ((prior_sources == sources and prior_height + height <= 1.65 * ref)
+                and len(shared) == 1 and (inferred_pair or depth[cut] < .12)
+                and (inferred_pair or (prior_sources == sources and prior_height + height <= 1.65 * ref)
                      or (prior.get('thickness_inferred') and section.get('thickness_inferred')
                          and depth[cut] <= 0 and prior_height + height <= 2.0 * ref))
                 and len(band_ids) == 1 and len(bands[band_ids[0]].get('source_strips', ())) >= 2
                 and peak_prefix[end] - peak_prefix[start] <= 1
-                and not _has_gray_seam(raw[:, start:end], cut - start, ref)
+                and not has_gray_seam(raw[:, start:end], cut - start, ref)
             )
             legacy_merge = (shared_source_merge_scope
                     and prior.get('thickness_inferred') and section.get('thickness_inferred')

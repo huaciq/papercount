@@ -33,6 +33,7 @@ CORE_FILES = (
     'region_output.py',
     'region_postvalidation.py',
     'region_sequence.py',
+    'split_validation.py',
     'region_thickness.py',
     'registry.py',
     'visualization.py',

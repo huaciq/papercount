@@ -161,3 +161,34 @@ def test_overexposed_frame_cannot_report_an_empty_stack_or_reuse_a_count(tmp_pat
     image[:, 521:1600:8] = 0
     assert detector.detect(image, orientation='auto').usable_count == 135
     assert detector.detect(camera_frame(54)).usable_count == 54
+
+
+@pytest.mark.parametrize("dark_strips,keep", [((), False), ((0,), False), ((0, 2), True)])
+def test_review_native_split_on_original_scan(dark_strips, keep):
+    from types import SimpleNamespace
+    from paper_counter.pipelines.regions_generic.scan_regions import _review_splits, STEP
+
+    scan = np.full((STEP * 21, 40), 5, dtype=np.uint8)
+    scan[:, 15:24] = 220
+    for strip in dark_strips:
+        scan[strip * 7 * STEP:(strip + 1) * 7 * STEP, 19] = 120
+    p = SimpleNamespace(start=9, stations=np.arange(21) * STEP + STEP // 2,
+                        mapping=np.tile(np.arange(21), (21, 1)), pitch=12.,
+                        peaks=[10], cuts=[0, 20])
+    sections = SimpleNamespace(split=np.array([True]), seam=[10.5], support=[.022])
+    reviews = _review_splits(scan, p, sections)
+    assert reviews[0]['kept'] is keep
+    assert bool(sections.split[0]) is keep
+
+
+def test_review_tolerates_residual_tilt_inside_search_window():
+    from paper_counter.split_validation import has_gray_seam
+
+    signals = np.full((3, 21), 200.)
+    signals[0, [7, 9]] = 80
+    assert not has_gray_seam(signals, 10, 14)  # Two dips on one strip
+    signals[2, 14] = 80
+    assert not has_gray_seam(signals, 10, 14)  # Outside the three-pixel radius
+    signals[2, 14] = 200
+    signals[2, 13] = 80
+    assert has_gray_seam(signals, 10, 14)  # Opposite sides, center strip obscured

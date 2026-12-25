@@ -9,6 +9,7 @@ from ...models import PaperCountResult
 from ...paper_geometry import estimate_quarter_turn
 from ...preprocessing import to_gray
 from ...shared.preparation import attach_region_geometry
+from ...split_validation import has_gray_seam
 from .contact_sections import resolve_contacts
 from .native_profiles import STEP, Profiles, Sections, measure_profiles, measure_sections
 
@@ -61,6 +62,32 @@ def _prepare(image, p: Profiles, turn, axis, requested_width):
         input_to_detection=forward.tolist(), detection_to_input=np.linalg.inv(forward).tolist(),
     )
     return PreparedFrame(roi, geometry), mapping
+
+
+def _review_splits(scan, p, sections):
+    """Sample the original sensor rows at the proposed cut before emitting boxes."""
+    reviews = []
+    for j in np.flatnonzero(sections.split):
+        cut = int(round(sections.seam[j] - .5))
+        # Include both shoulders, without crossing into an adjacent peak.
+        radius = max(2, round(.55 * p.pitch))
+        lo = max(int(p.cuts[j]), cut - radius)
+        hi = min(int(p.cuts[j + 1]) + 1, cut + radius + 1)
+        positions = p.mapping[:, lo:hi] + p.start
+        left = np.floor(positions).astype(int)
+        frac = positions - left
+        left = np.clip(left, 0, scan.shape[1] - 1)
+        right = np.minimum(left + 1, scan.shape[1] - 1)
+        rows = p.stations[:, None, None] + np.arange(STEP) - STEP // 2
+        a = scan[rows, left[..., None]].mean(axis=2)
+        b = scan[rows, right[..., None]].mean(axis=2)
+        aligned = a + frac * (b - a)
+        strips = np.stack([group.mean(axis=0) for group in np.array_split(aligned, 3)])
+        keep = hi - lo >= 3 and has_gray_seam(strips, cut - lo, p.pitch)
+        sections.split[j] = keep
+        reviews.append(dict(source_band=int(len(p.peaks)-1-j), kept=bool(keep),
+                            scan_cut=float(sections.seam[j]), seam_support=float(sections.support[j])))
+    return reviews
 
 
 def _boxes(p: Profiles, s: Sections, mapping):
@@ -185,7 +212,9 @@ def detect_narrow_scan(frame, cfg):
         sections = measure_sections(p)
         if sections is None:
             return None
+    reviews = _review_splits(scan, p, sections) if sections is not None else []
     prepared, mapping = _prepare(frame.image, p, turn, axis, cfg.narrow_width)
     result = _result(prepared, p, sections, mapping, cfg)
+    result.debug_info["region_detection"]["split_reviews"] = reviews
     attach_region_geometry(result, prepared, frame.image, cfg)
     return PipelineExecution(result, prepared)
